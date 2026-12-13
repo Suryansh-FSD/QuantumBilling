@@ -113,9 +113,10 @@ defmodule QuantumBilling.EInvoice.Payload do
 
     items =
       invoice.items
+      |> Enum.zip(QuantumBilling.Tax.GST.invoice_line_heads(invoice, intra_state?))
       |> Enum.with_index(1)
-      |> Enum.map(fn {item, index} ->
-        item(item, index, intra_state?, Invoice.gst_reverse_charge?(invoice))
+      |> Enum.map(fn {{item, heads}, index} ->
+        item(item, index, heads, Invoice.gst_reverse_charge?(invoice))
       end)
 
     {"ItemList", [], items}
@@ -123,10 +124,9 @@ defmodule QuantumBilling.EInvoice.Payload do
 
   # With RegRev "Y" the IRP lets the item value leave out the tax, which the
   # recipient pays; the tax amounts are still reported.
-  defp item(%InvoiceItem{} = item, index, intra_state?, reverse_charge?) do
+  defp item(%InvoiceItem{} = item, index, {cgst, sgst, igst}, reverse_charge?) do
     amount = InvoiceItem.amount(item)
-    tax = InvoiceItem.tax(item)
-    {cgst, sgst, igst} = split(tax, intra_state?)
+    tax = cgst + sgst + igst
 
     {"Item", [],
      [
@@ -177,9 +177,6 @@ defmodule QuantumBilling.EInvoice.Payload do
 
   def reported_tax(%Invoice{} = invoice, :cess),
     do: (invoice.cess_amount || 0) + (invoice.rc_cess_amount || 0)
-
-  defp split(tax, true), do: {div(tax, 2), tax - div(tax, 2), 0}
-  defp split(tax, false), do: {0, 0, tax}
 
   defp service?(hsn) when is_binary(hsn), do: String.starts_with?(hsn, "99")
   defp service?(_hsn), do: false

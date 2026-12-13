@@ -183,6 +183,7 @@ defmodule QuantumBillingWeb.QuotationShowLiveTest do
         view |> element("#convert-to-invoice") |> render_click() |> follow_redirect(conn)
 
       assert has_element?(view, "#from-quotation-banner", quotation.number)
+      refute has_element?(view, "#quotation-total-change")
 
       assert has_element?(
                view,
@@ -204,6 +205,58 @@ defmodule QuantumBillingWeb.QuotationShowLiveTest do
 
       {:ok, show, _html} = live(conn, path)
       assert has_element?(show, "#invoice-quotation-link", quotation.number)
+    end
+
+    test "shows both amounts and asks before saving a changed conversion", %{
+      conn: conn,
+      scope: scope
+    } do
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"round_to_whole_units" => "false"},
+          :tax
+        )
+
+      item = quotation_item_params(%{"quantity" => "1", "rate" => "100.55", "tax_rate" => "0"})
+      quotation = accepted_quotation_fixture(scope, %{"items" => %{"0" => item}})
+
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"round_to_whole_units" => "true"},
+          :tax
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/new?#{[quotation: quotation.id]}")
+
+      assert has_element?(view, "#quotation-total-change", "100.55")
+      assert has_element?(view, "#quotation-total-change", "101.00")
+      refute has_element?(view, "#confirm-quotation-total")
+
+      assert view |> form("#invoice-form") |> render_submit() =~ "Save with changed total"
+      assert Invoices.list_invoices() == []
+
+      # Keep editing closes the prompt but keeps both totals in view.
+      view |> element("#cancel-quotation-total") |> render_click()
+      refute has_element?(view, "#confirm-quotation-total")
+      assert has_element?(view, "#quotation-total-change", "100.55")
+      assert Invoices.list_invoices() == []
+
+      assert view |> form("#invoice-form") |> render_submit() =~ "Save with changed total"
+
+      view |> form("#invoice-form", invoice: %{"remarks" => "Updated"}) |> render_change()
+      refute has_element?(view, "#confirm-quotation-total")
+
+      assert view |> form("#invoice-form") |> render_submit() =~ "Save with changed total"
+
+      assert {:error, {:live_redirect, %{to: path}}} =
+               view |> element("#confirm-quotation-total") |> render_click()
+
+      invoice = Quotations.get_quotation(quotation.id).invoice
+      assert path == "/invoices/#{invoice.id}"
+      assert invoice.grand_total == 10_100
+      assert invoice.remarks == "Updated"
     end
 
     test "an already-converted quotation goes back to its page", %{conn: conn, scope: scope} do
@@ -233,7 +286,8 @@ defmodule QuantumBillingWeb.QuotationShowLiveTest do
         Settings.update_section(
           Settings.get_organization(),
           %{"upi_vpa" => "abcsolutions@okhdfc", "upi_payee_name" => "ABC Solutions"},
-          :integrations
+          :integrations,
+          scope: QuantumBilling.AccountsFixtures.owner_scope_fixture()
         )
 
       quotation = quotation_fixture(scope)

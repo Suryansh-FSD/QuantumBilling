@@ -200,5 +200,26 @@ defmodule QuantumBilling.ActivityCoverageTest do
       assert log.user_id == owner.id
       assert log.details["label"] == "new.member@example.com"
     end
+
+    test "creating a member account, without its password", %{conn: conn, user: owner} do
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      view
+      |> form("#create-account-form", %{
+        "account" => %{
+          "username" => "made.member",
+          "email" => "made.member@example.com",
+          "password" => "temporary pass 1",
+          "password_confirmation" => "temporary pass 1",
+          "role" => "staff"
+        }
+      })
+      |> render_submit()
+
+      assert [log] = entries("member_account_created")
+      assert log.user_id == owner.id
+      assert log.details["label"] == "made.member@example.com"
+      refute inspect(log.details) =~ "temporary pass 1"
+    end
   end
 end

@@ -19,6 +19,8 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     field :title, :string
     field :frequency, :string, default: "Monthly"
     field :next_run_date, :date
+    field :billing_day, :integer
+    field :month_end, :boolean, virtual: true, default: false
     field :status, :string, default: "Active"
     field :auto_send_email, :boolean, default: true
     field :items_json, :string
@@ -39,14 +41,14 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     timestamps(type: :utc_datetime)
   end
 
-  @castable ~w(title frequency next_run_date status auto_send_email client_id items_json consecutive_failures last_failed_at last_failure_reason)a
-
+  @castable ~w(title frequency next_run_date status auto_send_email client_id items_json month_end)a
   @max_circuit_failures 3
 
   def changeset(profile, attrs) do
     changeset =
       profile
       |> cast(attrs, @castable)
+      |> set_billing_day()
       |> validate_required([:title, :frequency, :next_run_date, :client_id])
       |> validate_inclusion(:frequency, @frequencies)
       |> validate_inclusion(:status, @statuses)
@@ -56,17 +58,74 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
       changeset
       |> put_change(:consecutive_failures, 0)
       |> put_change(:last_failure_reason, nil)
+      |> put_change(:last_failed_at, nil)
     else
       changeset
     end
   end
 
+  defp set_billing_day(changeset) do
+    case get_change(changeset, :next_run_date) do
+      %Date{day: day} = date ->
+        if get_field(changeset, :month_end) do
+          change(changeset, next_run_date: Date.end_of_month(date), billing_day: 31)
+        else
+          put_change(changeset, :billing_day, day)
+        end
+
+      _unchanged_or_invalid ->
+        changeset
+    end
+  end
+
   @doc """
-  Records an execution failure on the profile. If consecutive failures reach
-  `max_failures`, the profile's status transitions to "Paused" (circuit breaker).
+  Changes only the next run date, and always takes the billing day from it,
+  even when the date itself is unchanged. `month_end` moves the date to the
+  end of its month and bills on the last day from then on.
   """
-  def record_failure_changeset(profile, reason, max_failures \\ @max_circuit_failures) do
-    failures = (profile.consecutive_failures || 0) + 1
+  def reschedule_changeset(profile, next_run_date, month_end \\ false) do
+    changeset =
+      profile
+      |> cast(%{next_run_date: next_run_date}, [:next_run_date])
+      |> validate_required([:next_run_date])
+
+    case changeset do
+      %{valid?: true} when month_end ->
+        date = Date.end_of_month(get_field(changeset, :next_run_date))
+        changeset |> put_change(:next_run_date, date) |> put_change(:billing_day, 31)
+
+      %{valid?: true} ->
+        put_change(changeset, :billing_day, get_field(changeset, :next_run_date).day)
+
+      invalid ->
+        invalid
+    end
+  end
+
+  @doc """
+  Records an execution failure on the profile. Counts at most one failure per
+  calendar `today` so job retries on the same day do not prematurely trip the
+  circuit breaker. Transitions to "Paused" once consecutive failures reach
+  `max_failures`.
+  """
+  def record_failure_changeset(
+        profile,
+        reason,
+        today \\ QuantumBilling.Compliance.local_date(),
+        max_failures \\ @max_circuit_failures
+      ) do
+    already_failed_today? =
+      not is_nil(profile.last_failed_at) and
+        Date.compare(DateTime.to_date(DateTime.add(profile.last_failed_at, 19_800, :second)), today) ==
+          :eq
+
+    failures =
+      if already_failed_today? do
+        max(profile.consecutive_failures || 0, 1)
+      else
+        (profile.consecutive_failures || 0) + 1
+      end
+
     now = DateTime.utc_now() |> DateTime.truncate(:second)
     reason_text = truncate_reason(reason)
 
@@ -90,18 +149,11 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
   Resets failure tracking on successful billing.
   """
   def reset_failure_changeset(profile) do
-    change(profile, consecutive_failures: 0, last_failure_reason: nil)
+    change(profile, consecutive_failures: 0, last_failure_reason: nil, last_failed_at: nil)
   end
 
-  defp truncate_reason(reason) when is_binary(reason) do
-    if String.length(reason) > 500 do
-      String.slice(reason, 0, 497) <> "..."
-    else
-      reason
-    end
-  end
-
-  defp truncate_reason(reason), do: reason |> inspect() |> truncate_reason()
+  defp truncate_reason(reason) when is_binary(reason), do: reason
+  defp truncate_reason(reason), do: inspect(reason)
 
   @doc "Narrows `query` to profiles that are not in the Bin."
   def kept(query \\ __MODULE__) do

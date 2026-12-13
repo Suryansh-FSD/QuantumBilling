@@ -23,7 +23,9 @@ defmodule QuantumBilling.Payments.QRCodeTest do
 
   defp configure_upi(attrs) do
     {:ok, organization} =
-      Settings.update_section(Settings.get_organization(), attrs, :integrations)
+      Settings.update_section(Settings.get_organization(), attrs, :integrations,
+        scope: QuantumBilling.AccountsFixtures.owner_scope_fixture()
+      )
 
     organization
   end

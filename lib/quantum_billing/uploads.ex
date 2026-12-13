@@ -5,10 +5,12 @@ defmodule QuantumBilling.Uploads do
   Files go to `UPLOADS_DIR` when it is set, otherwise `priv/static/uploads`,
   which is not a static path: `UploadController` serves them after checking
   access. Set `UPLOADS_DIR` in production so uploads live outside the
-  versioned release directory and survive upgrades. Names are content
-  hashes, never the uploaded filename. `store/2` and `delete/1` are the seam
-  for moving to object storage.
+  versioned release directory and survive upgrades. Names combine the business
+  schema and a content hash. Legacy files without a business prefix may be shared
+  and are retained. `sweep/2` removes files no business uses any more.
   """
+
+  alias QuantumBilling.Repo
 
   # Bitmap formats only. SVG is refused: a blocklist cannot make it safe to serve
   # from this origin.
@@ -21,6 +23,12 @@ defmodule QuantumBilling.Uploads do
 
   @max_bytes 2_000_000
 
+  # A business's own upload: its schema, then what follows it.
+  @prefixed_name ~r/\A(biz_[1-9][0-9]*)-([0-9a-f]{32}\.(?:png|jpg|gif|webp))\z/
+
+  # Every name `store/2` writes or has written. `sweep/2` touches nothing else.
+  @stored_name ~r/\A(?:biz_[1-9][0-9]*-[0-9a-f]{32}|[a-z0-9]{8,64})\.(?:png|jpg|gif|webp)\z/
+
   @doc "The file extensions `store/2` accepts, for `allow_upload/3`."
   def accepted_extensions, do: Map.values(@content_types)
 
@@ -28,19 +36,19 @@ defmodule QuantumBilling.Uploads do
   def max_bytes, do: @max_bytes
 
   @doc """
-  Copies `source_path` into uploads: `{:ok, "/uploads/<hash>.<ext>"}`. `content_type` sets the extension.
+  Copies `source_path` into uploads: `{:ok, "/uploads/<business>-<hash>.<ext>"}`. `content_type` sets the extension.
   """
   def store(source_path, content_type) do
     with {:ok, extension} <- extension_for(content_type),
          {:ok, contents} <- read_within_limit(source_path),
          :ok <- validate_content(contents, content_type) do
-      name = "#{hash(contents)}#{extension}"
+      name = "#{Repo.business_schema!()}-#{hash(contents)}#{extension}"
       destination = Path.join(directory(), name)
 
-      File.mkdir_p!(directory())
-
-      case File.write(destination, contents) do
-        :ok -> {:ok, "/uploads/#{name}"}
+      with :ok <- File.mkdir_p(directory()),
+           :ok <- File.write(destination, contents) do
+        {:ok, "/uploads/#{name}"}
+      else
         {:error, reason} -> {:error, "could not be saved (#{:file.format_error(reason)})"}
       end
     end
@@ -59,19 +67,24 @@ defmodule QuantumBilling.Uploads do
     {:error, "does not look like a #{type} image"}
   end
 
-  @doc "Removes a stored file by its path. Succeeds if it is already gone."
+  @doc "Removes a file belonging to the current business. Retains legacy and foreign files."
   def delete(nil), do: :ok
 
   def delete("/uploads/" <> name) do
-    # Refuse a stored path that escapes the uploads directory.
-    if String.contains?(name, ["/", "\\", ".."]) do
-      {:error, "not a stored upload"}
-    else
-      case File.rm(Path.join(directory(), name)) do
-        :ok -> :ok
-        {:error, :enoent} -> :ok
-        {:error, reason} -> {:error, :file.format_error(reason)}
-      end
+    cond do
+      String.contains?(name, ["/", "\\", "..", <<0>>]) ->
+        {:error, "not a stored upload"}
+
+      String.starts_with?(name, Repo.business_schema!() <> "-") ->
+        case File.rm(Path.join(directory(), name)) do
+          :ok -> :ok
+          {:error, :enoent} -> :ok
+          {:error, reason} -> {:error, :file.format_error(reason)}
+        end
+
+      true ->
+        # Legacy names may still be referenced in another business's schema.
+        :ok
     end
   end
 
@@ -89,6 +102,75 @@ defmodule QuantumBilling.Uploads do
       {:ok, file, content_type}
     else
       _not_a_stored_upload -> :error
+    end
+  end
+
+  @doc """
+  Gives the current business its own copy of another business's upload: `{:ok, path}`.
+
+  A backup restored into another business still points at the first one's
+  files, which that business may delete. The copy has this business's prefix.
+  Its own paths, legacy paths and anything else come back unchanged. `:error`
+  when the file is missing on this server or cannot be copied.
+  """
+  def adopt("/uploads/" <> name = path) do
+    own = Repo.business_schema!()
+
+    case Regex.run(@prefixed_name, name) do
+      [_name, ^own, _rest] -> {:ok, path}
+      [_name, _other, rest] -> copy_as(name, "#{own}-#{rest}")
+      nil -> {:ok, path}
+    end
+  end
+
+  def adopt(path) when is_binary(path), do: {:ok, path}
+  def adopt(_other), do: :error
+
+  # Always copied, even over an earlier copy, so the file is new to `sweep/2`.
+  defp copy_as(name, new_name) do
+    with {:ok, source, _content_type} <- locate(name),
+         :ok <- File.mkdir_p(directory()),
+         :ok <- File.cp(source, Path.join(directory(), new_name)) do
+      {:ok, "/uploads/" <> new_name}
+    else
+      _missing_or_not_copied -> :error
+    end
+  end
+
+  @doc """
+  Deletes stored files not in `in_use` and last written before `cutoff`: `{:ok, count}`.
+
+  `in_use` holds file names, without `/uploads/`, gathered from every business.
+  Only names `store/2` writes are considered, so nothing else in the directory
+  is touched. The cutoff spares a file stored moments ago whose setting or
+  design is not saved yet.
+  """
+  def sweep(%MapSet{} = in_use, %DateTime{} = cutoff) do
+    cutoff = DateTime.to_unix(cutoff)
+
+    case File.ls(directory()) do
+      {:ok, names} ->
+        removed =
+          Enum.count(names, fn name ->
+            Regex.match?(@stored_name, name) and not MapSet.member?(in_use, name) and
+              written_before?(name, cutoff) and File.rm(Path.join(directory(), name)) == :ok
+          end)
+
+        {:ok, removed}
+
+      {:error, :enoent} ->
+        {:ok, 0}
+
+      {:error, reason} ->
+        {:error, :file.format_error(reason)}
+    end
+  end
+
+  # lstat, so a symlink is never followed or removed.
+  defp written_before?(name, cutoff) do
+    case File.lstat(Path.join(directory(), name), time: :posix) do
+      {:ok, %File.Stat{type: :regular, mtime: mtime}} -> mtime < cutoff
+      _not_a_regular_file -> false
     end
   end
 

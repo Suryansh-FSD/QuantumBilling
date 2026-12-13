@@ -192,7 +192,7 @@
 /* Make LiveView wrapper divs transparent for layout */
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
-/* Buttons: colour transitions only, no press. Labels wrapping checkboxes are excluded via `:has()`. */
+/* Button color and press transitions. Labels wrapping checkboxes are excluded via `:has()`. */
 button,
 [role="button"],
 .btn,
@@ -254,9 +254,7 @@ a.btn:focus-visible {
   cursor: wait;
 }
 
-/* Micro-interaction: spin refresh, sync, and retry icons during in-flight LiveView events */
-.phx-click-loading [class*="hero-arrow-path"],
-.phx-submit-loading [class*="hero-arrow-path"],
+/* Spin explicitly opted-in refresh, sync, and retry icons during LiveView events */
 .phx-click-loading .icon-spin-on-load,
 .phx-submit-loading .icon-spin-on-load {
   animation: qb-spin 0.75s linear infinite;
@@ -268,8 +266,6 @@ a.btn:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .phx-click-loading [class*="hero-arrow-path"],
-  .phx-submit-loading [class*="hero-arrow-path"],
   .phx-click-loading .icon-spin-on-load,
   .phx-submit-loading .icon-spin-on-load {
     animation: none;

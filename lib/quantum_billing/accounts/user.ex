@@ -21,6 +21,9 @@ defmodule QuantumBilling.Accounts.User do
     field :banner_seed, :integer
     # The installation's super admin. Never cast: only `mix qb.admin.grant` sets it.
     field :is_admin, :boolean, default: false
+    # Set when an owner created the account with a temporary password; cleared
+    # once its holder chooses their own. Never cast.
+    field :password_change_required, :boolean, default: false
 
     # The secret is encrypted at rest.
     field :totp_secret, QuantumBilling.Encrypted.Binary, redact: true
@@ -148,6 +151,21 @@ defmodule QuantumBilling.Accounts.User do
     |> username_changeset(attrs, opts)
     |> email_changeset(attrs, opts)
     |> password_changeset(attrs, opts)
+  end
+
+  @doc """
+  A changeset for an account an owner creates on the Team page, with a
+  temporary password its holder must replace at first sign-in.
+
+  It starts confirmed: the owner vouches for the address, and the holder may
+  have no mail delivery to confirm it with. Takes the options of
+  `registration_changeset/3`.
+  """
+  def member_account_changeset(user, attrs, opts \\ []) do
+    user
+    |> registration_changeset(attrs, opts)
+    |> confirm_changeset()
+    |> put_change(:password_change_required, true)
   end
 
   @doc """

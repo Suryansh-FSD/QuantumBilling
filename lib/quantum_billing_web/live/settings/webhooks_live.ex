@@ -191,16 +191,15 @@ defmodule QuantumBillingWeb.SettingsLive.Webhooks do
           the endpoint's secret.
         </:subtitle>
         <:actions>
-          <button
+          <.refresh_button
             id="refresh-webhooks"
-            type="button"
             phx-click="refresh"
             aria-label="Refresh webhooks"
             title="Refresh webhooks"
             class={secondary_button_class()}
           >
-            <.icon name="hero-arrow-path" class="size-4" /> Refresh
-          </button>
+            Refresh
+          </.refresh_button>
         </:actions>
       </.header>
 

@@ -12,7 +12,7 @@ defmodule QuantumBilling.Repo.TenantMigrations.AddFailureTrackingToRecurringProf
     alter table(:recurring_profiles) do
       add :consecutive_failures, :integer, null: false, default: 0
       add :last_failed_at, :utc_datetime
-      add :last_failure_reason, :string
+      add :last_failure_reason, :text
     end
   end
 end

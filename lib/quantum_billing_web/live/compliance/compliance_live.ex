@@ -19,7 +19,7 @@ defmodule QuantumBillingWeb.ComplianceLive do
   alias QuantumBilling.Settings
 
   def mount(_params, _session, socket) do
-    today = Date.utc_today()
+    today = Compliance.local_date()
 
     {:ok,
      socket
@@ -260,13 +260,15 @@ defmodule QuantumBillingWeb.ComplianceLive do
   defp change_task(socket, id, action) do
     scope = socket.assigns.current_scope
 
-    case Compliance.get_task(scope, id) do
-      nil ->
+    with %Task{} = task <- Compliance.get_task(scope, id),
+         {:ok, _task} <- action.(scope, task) do
+      {:noreply, socket |> assign(:selected, nil) |> load_rows()}
+    else
+      missing when missing in [nil, {:error, :not_found}] ->
         {:noreply, task_gone(socket)}
 
-      task ->
-        {:ok, _task} = action.(scope, task)
-        {:noreply, socket |> assign(:selected, nil) |> load_rows()}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not update the task. Please try again.")}
     end
   end
 
@@ -423,9 +425,10 @@ defmodule QuantumBillingWeb.ComplianceLive do
         />
       </div>
 
-      <%!-- Grid items-start so short task lists end right after the rows without a large blank area. --%>
-      <div class="mt-3 grid grid-cols-1 items-start gap-3 lg:grid-cols-3">
-        <.card class="flex flex-col lg:col-span-2">
+      <%!-- On large screens the grid takes the rest of the page and both columns
+           stretch to its bottom; the task list scrolls inside its card. --%>
+      <div id="compliance-panels" class="mt-3 grid grid-cols-1 gap-3 lg:flex-1 lg:grid-cols-3">
+        <.card id="compliance-tasks" class="flex flex-col lg:col-span-2">
           <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 class="text-sm font-semibold tracking-tight">Compliance Tasks</h2>
 
@@ -464,11 +467,16 @@ defmodule QuantumBillingWeb.ComplianceLive do
           </div>
 
           <div :if={@selected} class="mt-4">
-            <.obligation_detail obligation={@selected} filing_form={@filing_form} />
+            <.obligation_detail obligation={@selected} filing_form={@filing_form} today={@today} />
           </div>
 
           <%!-- Separate empty states: no data at all vs. a filter that excluded everything. --%>
-          <div :if={@obligations == [] and Scope.vat?(@current_scope)} id="vat-compliance-empty">
+          <%!-- my-auto centres an empty state in the card's spare height. --%>
+          <div
+            :if={@obligations == [] and Scope.vat?(@current_scope)}
+            id="vat-compliance-empty"
+            class="lg:my-auto"
+          >
             <.empty_state
               icon="hero-shield-check"
               title="No tasks yet"
@@ -477,12 +485,14 @@ defmodule QuantumBillingWeb.ComplianceLive do
           </div>
           <.empty_state
             :if={@obligations == [] and not Scope.vat?(@current_scope)}
+            class="lg:my-auto"
             icon="hero-shield-check"
             title="No GST registration on file"
             description="Add your GSTIN under Settings › Organization and the filing calendar for your registration will be tracked here. You can add your own tasks and reminders at any time."
           />
           <.empty_state
             :if={@obligations != [] and @rows == []}
+            class="lg:my-auto"
             icon="hero-shield-check"
             title="Nothing matches these filters"
             description={
@@ -491,8 +501,16 @@ defmodule QuantumBillingWeb.ComplianceLive do
                 else: "Try another category or status."
             }
           />
-          <%!-- Table wrapper with max height scroll rather than forcing a 26rem empty min-height --%>
-          <div :if={@rows != []} class="mt-4 max-h-[32rem] overflow-y-auto overflow-x-auto">
+          <%!-- Up to 32rem, then scrolls. On large screens it takes the card's spare
+               height instead; basis-0 keeps a long list from making the page taller.
+               `relative` keeps the rows' absolutely positioned sr-only labels inside this
+               scroll box; without it they sit at their place in the hidden rows and
+               stretch the page with blank space below the layout. --%>
+          <div
+            :if={@rows != []}
+            id="compliance-tasks-table"
+            class="relative mt-4 max-h-128 overflow-y-auto overflow-x-auto lg:max-h-none lg:min-h-64 lg:grow lg:basis-0"
+          >
             <table class="w-full">
               <thead class="sticky top-0 z-10 bg-base-100">
                 <tr class={[
@@ -715,10 +733,11 @@ defmodule QuantumBillingWeb.ComplianceLive do
             />
           </.card>
 
-          <.card id="filing-calendar" class="flex-1">
+          <.card id="filing-calendar" class="flex flex-1 flex-col">
             <h2 class="mb-2.5 text-sm font-semibold tracking-tight">Compliance Calendar</h2>
 
             <.month_calendar
+              class="flex-1"
               weeks={@weeks}
               year={@calendar_year}
               month={@calendar_month}

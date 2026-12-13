@@ -73,6 +73,17 @@ defmodule QuantumBilling.Invoices.Invoice do
     field :company_address, :string
     field :company_gstin, :string
     field :company_state, :string
+    # Saudi e-invoicing (ZATCA Phase 1), snapshotted from the business: the
+    # Arabic name and address, and the VAT country the invoice was issued
+    # under. See QuantumBilling.Zatca.
+    field :company_name_ar, :string
+    field :company_address_ar, :string
+    field :company_vat_country, :string
+
+    # The bank and UPI details the invoice was issued with, string keys. nil
+    # (a quotation) means the business's current details.
+    # See Organization.payee_snapshot/1 and Organization.with_payee/2.
+    field :payee_snapshot, :map
 
     field :remarks, :string
     field :terms, :string
@@ -128,6 +139,8 @@ defmodule QuantumBilling.Invoices.Invoice do
     field :razorpay_payment_link_id, :string
     field :razorpay_payment_url, :string
     field :razorpay_payment_id, :string
+    field :razorpay_payment_link_amount, :integer
+    field :settled_amount, :integer
 
     # Token for the public payment page
     field :public_token, :string
@@ -164,7 +177,8 @@ defmodule QuantumBilling.Invoices.Invoice do
   # passed as `trusted`, never read from params.
   @trusted ~w(invoice_number company_name company_address company_gstin company_state
               status template_id layout_xml tax_regime prices_include_tax
-              round_to_whole_units company_tax_number quotation_id)a
+              round_to_whole_units company_tax_number quotation_id company_name_ar
+              company_address_ar company_vat_country payee_snapshot)a
 
   @doc """
   Builds an invoice changeset, including its line items.
@@ -193,7 +207,7 @@ defmodule QuantumBilling.Invoices.Invoice do
     |> validate_due_date()
     |> CustomFields.cast("invoice", attrs)
     |> validate_has_items()
-    |> recalculate()
+    |> recalculate_unless_issued()
     # Backstop for the numbering transaction: a clash becomes a changeset error.
     |> unique_constraint(:invoice_number,
       message: "has already been used — check the numbering series in Settings"
@@ -352,6 +366,22 @@ defmodule QuantumBilling.Invoices.Invoice do
       _present -> changeset
     end
   end
+
+  # Everything the totals are worked out from (see tax_context/1).
+  @totals_inputs ~w(items tax_regime place_of_supply company_state reverse_charge
+                    prices_include_tax round_to_whole_units currency)a
+
+  # An issued invoice keeps the totals it was issued with until something they
+  # are worked out from changes. Re-saving it for its notes or due date must
+  # not move its tax by a paisa under a newer rounding rule.
+  defp recalculate_unless_issued(%Ecto.Changeset{data: %__MODULE__{id: id, status: status}} = cs)
+       when not is_nil(id) and status != "Draft" do
+    if Enum.any?(@totals_inputs, &Map.has_key?(cs.changes, &1)),
+      do: recalculate(cs),
+      else: cs
+  end
+
+  defp recalculate_unless_issued(changeset), do: recalculate(changeset)
 
   @doc "Writes the computed totals onto the changeset. The form calls it for the live summary."
   def recalculate(changeset) do

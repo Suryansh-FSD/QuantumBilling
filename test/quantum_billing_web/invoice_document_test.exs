@@ -14,7 +14,10 @@ defmodule QuantumBillingWeb.InvoiceDocumentTest do
   alias QuantumBilling.Templates
   alias QuantumBillingWeb.InvoiceDoc.Catalog
   alias QuantumBillingWeb.InvoiceDoc.Document
+  alias QuantumBillingWeb.InvoiceDoc.Extras
   alias QuantumBillingWeb.InvoiceDoc.Layout
+  alias QuantumBillingWeb.InvoiceDoc.QuotationLayout
+  alias QuantumBillingWeb.InvoicePdfGenerator
 
   setup :register_and_log_in_user
 
@@ -191,19 +194,66 @@ defmodule QuantumBillingWeb.InvoiceDocumentTest do
       assert marks(printed) == 1
       assert printed =~ "QuantumBilling"
     end
+  end
 
-    test "an uploaded logo replaces the mark on both", %{conn: conn, invoice: invoice} do
-      set_logo("/uploads/pretend-logo.png")
+  describe "branding with an external uploads directory" do
+    @describetag :tmp_dir
 
-      %{screen: screen, printed: printed} = both(conn, invoice)
+    setup %{tmp_dir: directory} do
+      previous = Application.fetch_env(:quantum_billing, :uploads_dir)
+      Application.put_env(:quantum_billing, :uploads_dir, directory)
 
-      assert screen =~ "/uploads/pretend-logo.png"
-      assert printed =~ "/uploads/pretend-logo.png"
+      on_exit(fn ->
+        case previous do
+          {:ok, value} -> Application.put_env(:quantum_billing, :uploads_dir, value)
+          :error -> Application.delete_env(:quantum_billing, :uploads_dir)
+        end
+      end)
 
-      assert marks(screen) == 0, "the document should no longer add its own mark"
+      encoded = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+      File.write!(Path.join(directory, "company.gif"), Base.decode64!(encoded))
+      path = "/uploads/company.gif"
+      set_logo(path)
+      %{logo_path: path, logo_src: "data:image/gif;base64,#{encoded}"}
+    end
+
+    test "the logo replaces the fallback mark on screen and in print", context do
+      %{screen: screen, printed: printed} = both(context.conn, context.invoice)
+      assert screen =~ context.logo_src
+      assert printed =~ context.logo_path
+      assert marks(screen) == 0
       assert marks(printed) == 0
-      # The print page has no sidebar, so its wordmark should be gone entirely.
       refute printed =~ "QuantumBilling"
+    end
+
+    test "public pages and PDF HTML embed the uploaded logo", %{invoice: invoice, logo_src: src} do
+      quotation = QuantumBilling.QuotationsFixtures.quotation_fixture(via: "test")
+      document = QuantumBilling.Quotations.as_document(quotation)
+      assert InvoicePdfGenerator.generate_html(invoice) =~ src
+      assert InvoicePdfGenerator.generate_html(document, adapt: &QuotationLayout.adapt/1) =~ src
+
+      {:ok, invoice_view, _} =
+        live(build_conn(), QuantumBillingWeb.PublicInvoiceLive.path(invoice))
+
+      {:ok, quote_view, _} =
+        live(build_conn(), QuantumBillingWeb.PublicQuotationLive.path(quotation.public_token))
+
+      assert has_element?(invoice_view, ~s(img[src="#{src}"]))
+      assert has_element?(quote_view, ~s(img[src="#{src}"]))
+    end
+
+    test "inlines a template background from the uploads directory", context do
+      path = "/uploads/background.gif"
+
+      File.cp!(
+        Path.join(context.tmp_dir, "company.gif"),
+        Path.join(context.tmp_dir, "background.gif")
+      )
+
+      :ok = QuantumBilling.DesignAssets.record(path)
+      layout = Templates.document_of(Templates.ensure_default())
+      layout = %{layout | page: Map.put(layout.page, :background, path)}
+      assert Extras.build(context.invoice, layout, inline: true).images[path] == context.logo_src
     end
   end
 

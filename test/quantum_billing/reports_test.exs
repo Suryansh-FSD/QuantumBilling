@@ -148,6 +148,28 @@ defmodule QuantumBilling.ReportsTest do
       assert Enum.map(Reports.tax_rows(@all), & &1.label) == ["CGST + SGST", "Total"]
     end
 
+    test "leaves cancelled invoices out unless the status filter asks for them" do
+      insert_invoice(%{invoice_number: "INV-LIVE"})
+
+      insert_invoice(%{
+        invoice_number: "INV-CANCELLED",
+        taxable_value: 20_000,
+        cgst_amount: 1_500,
+        sgst_amount: 1_500,
+        grand_total: 23_000,
+        status: "Cancelled"
+      })
+
+      assert %{taxable_value: 10_000, total_tax: 1_800} =
+               @all |> Reports.tax_rows() |> Enum.find(& &1.total?)
+
+      assert %{taxable_value: 20_000, total_tax: 3_000} =
+               %{@all | status: "Cancelled"} |> Reports.tax_rows() |> Enum.find(& &1.total?)
+
+      # The sales register still lists every numbered document.
+      assert numbers(@all) == ["INV-LIVE", "INV-CANCELLED"]
+    end
+
     test "an empty table yields only a zeroed totals row" do
       assert [%{label: "Total", total?: true, total_tax: 0, taxable_value: 0}] =
                Reports.tax_rows(@all)
@@ -173,6 +195,22 @@ defmodule QuantumBilling.ReportsTest do
       assert length(Reports.top_client_totals(@all, 3)) == 3
     end
 
+    test "leaves cancelled invoices out unless the status filter asks for them" do
+      insert_invoice(%{invoice_number: "INV-1", client_name: "Live Co"})
+
+      insert_invoice(%{
+        invoice_number: "INV-2",
+        client_name: "Cancelled Co",
+        taxable_value: 90_000,
+        status: "Cancelled"
+      })
+
+      assert [%{client: "Live Co"}] = Reports.top_client_totals(@all)
+
+      assert [%{client: "Cancelled Co"}] =
+               Reports.top_client_totals(%{@all | status: "Cancelled"})
+    end
+
     test "is empty when nothing was billed" do
       assert Reports.top_client_totals(@all) == []
     end
@@ -196,6 +234,26 @@ defmodule QuantumBilling.ReportsTest do
 
       assert Reports.range_bounds("This Year", ~D[2024-05-15]) ==
                {~D[2024-01-01], ~D[2024-12-31]}
+    end
+
+    test "This Financial Year runs from April to March" do
+      assert Reports.range_bounds("This Financial Year", ~D[2026-03-31]) ==
+               {~D[2025-04-01], ~D[2026-03-31]}
+
+      assert Reports.range_bounds("This Financial Year", ~D[2026-04-01]) ==
+               {~D[2026-04-01], ~D[2027-03-31]}
+
+      assert Reports.range_bounds("This Financial Year", ~D[2027-01-10]) ==
+               {~D[2026-04-01], ~D[2027-03-31]}
+
+      assert Reports.range_label("This Financial Year", ~D[2026-12-09]) ==
+               "01 Apr 2026 - 31 Mar 2027"
+    end
+
+    test "a GST business defaults to the financial year, a VAT business to the calendar year" do
+      assert Reports.default_filters().date_range == "This Financial Year"
+      assert Reports.default_filters(false).date_range == "This Financial Year"
+      assert Reports.default_filters(true).date_range == "This Year"
     end
 
     test "defaults to today when no day is given" do

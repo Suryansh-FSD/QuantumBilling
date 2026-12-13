@@ -131,6 +131,12 @@ defmodule QuantumBilling.AccountsFixtures do
     end
   end
 
+  def owner_scope_fixture do
+    user = owner_fixture()
+    business = Businesses.default!()
+    Scope.put_membership(Scope.for_user(user), Businesses.get_membership(user, business.id))
+  end
+
   def user_scope_fixture do
     user = user_fixture()
     user_scope_fixture(user)

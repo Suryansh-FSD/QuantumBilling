@@ -61,6 +61,63 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
     assert html =~ "Monthly"
   end
 
+  test "changing the next run date resets the intended billing day", %{conn: conn} do
+    profile = profile(client(), %{"next_run_date" => "2026-01-31", "auto_send_email" => false})
+    assert {:ok, _invoice} = Recurring.process_profile(profile, ~D[2026-01-31])
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    assert view |> element("#recurring-reschedule-#{profile.id}") |> render_click() =~
+             "Change next run date"
+
+    assert has_element?(view, "#recurring-schedule-form input[value='2026-02-28']")
+    assert has_element?(view, "#recurring-schedule-month-end[checked]")
+
+    assert view
+           |> form("#recurring-schedule-form",
+             recurring_profile: %{next_run_date: "2026-03-15", month_end: "false"}
+           )
+           |> render_submit() =~ "Next run date updated."
+
+    assert has_element?(view, "#profile-#{profile.id}", "2026-03-15")
+    refute has_element?(view, "#recurring-schedule-form")
+    assert %{next_run_date: ~D[2026-03-15], billing_day: 15} = Recurring.get_profile!(profile.id)
+  end
+
+  test "saving the same clamped date still moves the billing day", %{conn: conn} do
+    profile = profile(client(), %{"next_run_date" => "2026-01-31", "auto_send_email" => false})
+    assert {:ok, _invoice} = Recurring.process_profile(profile, ~D[2026-01-31])
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    view |> element("#recurring-reschedule-#{profile.id}") |> render_click()
+    assert has_element?(view, "#recurring-schedule-save")
+    assert has_element?(view, "#recurring-schedule-cancel")
+
+    view
+    |> form("#recurring-schedule-form",
+      recurring_profile: %{next_run_date: "2026-02-28", month_end: "false"}
+    )
+    |> render_submit()
+
+    refute has_element?(view, "#recurring-schedule-form")
+    assert %{next_run_date: ~D[2026-02-28], billing_day: 28} = Recurring.get_profile!(profile.id)
+  end
+
+  test "Change date can move a profile to month-end", %{conn: conn} do
+    profile = profile(client(), %{"next_run_date" => "2026-01-15", "auto_send_email" => false})
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    view |> element("#recurring-reschedule-#{profile.id}") |> render_click()
+    refute has_element?(view, "#recurring-schedule-month-end[checked]")
+
+    view
+    |> form("#recurring-schedule-form",
+      recurring_profile: %{next_run_date: "2026-02-10", month_end: "true"}
+    )
+    |> render_submit()
+
+    assert %{next_run_date: ~D[2026-02-28], billing_day: 31} = Recurring.get_profile!(profile.id)
+  end
+
   test "pages rather than listing every profile", %{conn: conn} do
     client = client()
 
@@ -114,6 +171,20 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
 
     html = render_click(view, "toggle_status", %{"id" => to_string(profile.id)})
     assert html =~ "Active"
+  end
+
+  test "reactivating an overdue paused profile skips the missed cycles", %{conn: conn} do
+    profile = profile(client(), %{"next_run_date" => "2026-01-15", "auto_send_email" => false})
+    {:ok, _paused} = Recurring.update_profile(profile, %{status: "Paused"})
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    html = render_click(view, "toggle_status", %{"id" => to_string(profile.id)})
+    assert html =~ "Billing resumes on"
+
+    resumed = Recurring.get_profile!(profile.id)
+    assert resumed.status == "Active"
+    assert resumed.next_run_date.day == 15
+    refute Date.before?(resumed.next_run_date, QuantumBilling.Compliance.local_date())
   end
 
   test "deleting a profile moves it to the Bin", %{conn: conn} do
@@ -231,6 +302,17 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
       assert html =~ "Failed to process 1 profile(s)"
     end
 
+    test "run_now shows error flash when some profiles succeed and some fail", %{conn: conn} do
+      client = client()
+      profile(client, %{"title" => "Healthy Retainer"})
+      invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+      profile(client, %{"title" => "Broken Retainer", "items_json" => invalid_items})
+
+      {:ok, view, _html} = live(conn, ~p"/recurring")
+      html = render_click(view, "run_now")
+      assert html =~ "Generated 1 invoice(s), 1 profile(s) failed"
+    end
+
     test "run_now shows info flash when no profiles are due", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/recurring")
       html = render_click(view, "run_now")
@@ -240,30 +322,32 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
     test "displays circuit breaker badge when profile reached failure limit", %{conn: conn} do
       client = client()
 
-      profile(client, %{
-        "title" => "Broken Retainer",
-        "status" => "Paused",
-        "consecutive_failures" => 3,
-        "last_failure_reason" => "description can't be blank"
-      })
+      p =
+        profile(client, %{
+          "title" => "Broken Retainer",
+          "status" => "Paused"
+        })
+        |> Ecto.Changeset.change(consecutive_failures: 3, last_failure_reason: "description can't be blank")
+        |> QuantumBilling.Repo.update!()
 
-      {:ok, _view, html} = live(conn, ~p"/recurring")
-      assert html =~ "Paused (Circuit Breaker)"
+      {:ok, view, html} = live(conn, ~p"/recurring")
+      assert has_element?(view, "#recurring-status-#{p.id}", "Paused (Circuit Breaker)")
       assert html =~ "Broken Retainer"
     end
 
     test "displays active with failure count when profile has partial failures", %{conn: conn} do
       client = client()
 
-      profile(client, %{
-        "title" => "Failing Retainer",
-        "status" => "Active",
-        "consecutive_failures" => 2,
-        "last_failure_reason" => "temporary error"
-      })
+      p =
+        profile(client, %{
+          "title" => "Failing Retainer",
+          "status" => "Active"
+        })
+        |> Ecto.Changeset.change(consecutive_failures: 2, last_failure_reason: "temporary error")
+        |> QuantumBilling.Repo.update!()
 
-      {:ok, _view, html} = live(conn, ~p"/recurring")
-      assert html =~ "Active (2 fail)"
+      {:ok, view, html} = live(conn, ~p"/recurring")
+      assert has_element?(view, "#recurring-status-#{p.id}", "Active (2 fail)")
       assert html =~ "Failing Retainer"
     end
   end

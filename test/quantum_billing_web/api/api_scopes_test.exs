@@ -27,6 +27,8 @@ defmodule QuantumBillingWeb.API.ScopesTest do
        "credit_notes:write"},
       {:get, "/api/v1/credit-notes", "/api/v1/credit-notes", "credit_notes:read"},
       {:get, "/api/v1/credit-notes/:id", "/api/v1/credit-notes/#{note.id}", "credit_notes:read"},
+      {:get, "/api/v1/credit-notes/:id/pdf", "/api/v1/credit-notes/#{note.id}/pdf",
+       "credit_notes:read"},
       {:get, "/api/v1/clients", "/api/v1/clients", "clients:read"},
       {:get, "/api/v1/clients/:id", "/api/v1/clients/#{client.id}", "clients:read"},
       {:post, "/api/v1/clients", "/api/v1/clients", "clients:write"},
@@ -75,7 +77,7 @@ defmodule QuantumBillingWeb.API.ScopesTest do
     for scope <- ApiKey.scopes() do
       {raw, _key} = api_key_fixture([scope])
 
-      for {method, _template, path, needed} <- routes(records) do
+      for {method, template, path, needed} <- routes(records) do
         conn =
           case method do
             :get -> raw |> api_conn() |> get(path)
@@ -86,7 +88,10 @@ defmodule QuantumBillingWeb.API.ScopesTest do
 
         if is_nil(needed) or needed == scope do
           # 202: the e-invoice and quotation-email actions queue; 404 never, the records exist.
-          assert conn.status in [200, 202, 422],
+          statuses =
+            if template == "/api/v1/credit-notes/:id/pdf", do: [200, 503], else: [200, 202, 422]
+
+          assert conn.status in statuses,
                  "#{scope} should reach #{method} #{path}, got #{conn.status}"
         else
           assert conn.status == 403,

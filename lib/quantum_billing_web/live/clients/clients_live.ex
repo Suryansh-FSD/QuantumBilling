@@ -473,7 +473,6 @@ defmodule QuantumBillingWeb.ClientsLive do
           </div>
         </div>
 
-        <%!-- mt-auto pins the pager to the bottom of the card. --%>
         <div :if={not @empty?} class="mt-auto flex items-center justify-end pt-4">
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>

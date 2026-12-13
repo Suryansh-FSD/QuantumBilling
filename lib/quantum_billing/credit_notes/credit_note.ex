@@ -21,6 +21,9 @@ defmodule QuantumBilling.CreditNotes.CreditNote do
     # Minor units of the invoice's currency; parsed by Money.cast_amount/4.
     field :subtotal, :integer, default: 0
     field :tax_total, :integer, default: 0
+    # The invoice's tax heads and reverse-charge flag when the note was issued,
+    # so a later invoice edit cannot change the note's printed tax lines.
+    field :tax_snapshot, :map
     # On a note against a GST reverse-charge invoice: its share of the tax the
     # recipient pays. Like the invoice, the note charges none (tax_total 0).
     field :rc_tax_amount, :integer, default: 0

@@ -342,6 +342,11 @@ defmodule QuantumBillingWeb.UserAuth do
     if get_session(conn, :business_id) == id, do: conn, else: put_session(conn, :business_id, id)
   end
 
+  # Until an owner-given temporary password is replaced, no business is opened,
+  # so nothing that reads the scope's business can serve this account.
+  defp choose_business(%Scope{user: %Accounts.User{password_change_required: true}} = scope, _),
+    do: scope
+
   defp choose_business(%Scope{user: user} = scope, business_id) do
     pairs = Businesses.list_for_user(user)
     scope = %{scope | businesses: Enum.map(pairs, &elem(&1, 0))}
@@ -508,6 +513,10 @@ defmodule QuantumBillingWeb.UserAuth do
           |> Phoenix.LiveView.redirect(to: ~p"/users/log-in")
 
         {:halt, socket}
+
+      must_set_password?(socket.assigns.current_scope) and
+          socket.view != QuantumBillingWeb.UserLive.SetPassword ->
+        {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/users/set-password")}
 
       socket.assigns.current_scope && socket.assigns.current_scope.user ->
         if Phoenix.LiveView.connected?(socket), do: Accounts.touch_session(session["user_token"])
@@ -843,7 +852,7 @@ defmodule QuantumBillingWeb.UserAuth do
   """
   def require_authenticated_user(conn, _opts) do
     if conn.assigns.current_scope && conn.assigns.current_scope.user do
-      conn
+      send_to_set_password(conn)
     else
       conn
       |> maybe_explain_redirect()
@@ -853,10 +862,27 @@ defmodule QuantumBillingWeb.UserAuth do
     end
   end
 
+  # An account on an owner-given temporary password may only replace it.
+  defp send_to_set_password(conn) do
+    if must_set_password?(conn.assigns.current_scope) and
+         conn.request_path != ~p"/users/set-password" do
+      conn
+      |> redirect(to: ~p"/users/set-password")
+      |> halt()
+    else
+      conn
+    end
+  end
+
+  defp must_set_password?(%Scope{user: %Accounts.User{password_change_required: true}}),
+    do: true
+
+  defp must_set_password?(_scope), do: false
+
   @doc "Plug for file routes: signed-out visitors get the Forbidden page instead of a redirect."
   def require_user_or_forbid(conn, _opts) do
     if conn.assigns.current_scope && conn.assigns.current_scope.user do
-      conn
+      send_to_set_password(conn)
     else
       forbidden(conn)
     end

@@ -101,6 +101,12 @@ defmodule QuantumBillingWeb.API.V1.QuotationController do
         {:error, :expired} ->
           conflict(:expired, "This quotation has expired. Extend valid_until first.")
 
+        {:error, {:sent_transition_failed, current, delivery, _reason}} ->
+          conflict(
+            :sent_transition_failed,
+            "The email was queued for #{delivery.to_email}, but quotation #{current.number} could not be marked Sent (current status: #{current.status}). Do not retry unless another email is intended."
+          )
+
         {:error, fields} when is_map(fields) ->
           validation_failed(fields)
 
@@ -111,16 +117,16 @@ defmodule QuantumBillingWeb.API.V1.QuotationController do
   end
 
   @doc "`POST /quotations/:id/accept`: Draft or Sent, and not expired, to Accepted."
-  def accept(conn, %{"id" => id}), do: transition(conn, id, &Quotations.accept/2)
+  def accept(conn, %{"id" => id}), do: transition(conn, id, &Quotations.accept/3)
 
   @doc "`POST /quotations/:id/decline`: Draft or Sent to Declined."
-  def decline(conn, %{"id" => id}), do: transition(conn, id, &Quotations.decline/2)
+  def decline(conn, %{"id" => id}), do: transition(conn, id, &Quotations.decline/3)
 
   defp transition(conn, id, fun) do
     Idempotency.run(conn, fn ->
       with {:quotation, %{} = quotation} <- {:quotation, Quotations.get_quotation(id)},
-           :ok <- ActionParams.empty(conn.body_params),
-           {:ok, updated} <- fun.(actor(conn), quotation) do
+           {:ok, expected_revision} <- requested_revision(conn.body_params),
+           {:ok, updated} <- fun.(actor(conn), quotation, expected_revision) do
         {200, QuotationJSON.show(%{quotation: updated, api_key: conn.assigns.api_key})}
       else
         {:quotation, nil} ->
@@ -135,6 +141,12 @@ defmodule QuantumBillingWeb.API.V1.QuotationController do
             "Not possible from this quotation's status (an expired one needs a later valid_until)."
           )
 
+        {:error, :stale_revision} ->
+          conflict(
+            :stale_revision,
+            "The quotation changed. Fetch the current quotation revision before answering."
+          )
+
         {:error, fields} when is_map(fields) ->
           validation_failed(fields)
 
@@ -143,6 +155,33 @@ defmodule QuantumBillingWeb.API.V1.QuotationController do
       end
     end)
   end
+
+  defp requested_revision(%{"revision" => revision} = params) do
+    unknown_fields = Map.keys(params) -- ["revision"]
+
+    cond do
+      unknown_fields != [] ->
+        {:error, Map.new(unknown_fields, fn field -> {field, ["is not accepted by the API"]} end)}
+
+      is_integer(revision) and revision > 0 ->
+        {:ok, revision}
+
+      true ->
+        {:error, %{"revision" => ["must be a positive integer"]}}
+    end
+  end
+
+  defp requested_revision(params) when is_map(params) do
+    fields =
+      params
+      |> Map.keys()
+      |> Map.new(fn field -> {field, ["is not accepted by the API"]} end)
+      |> Map.put("revision", ["is required"])
+
+    {:error, fields}
+  end
+
+  defp requested_revision(_params), do: {:error, %{"revision" => ["is required"]}}
 
   # Today and the business's validity period, when left out. A malformed
   # quotation_date is left for the changeset to report.

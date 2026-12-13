@@ -1,0 +1,5 @@
+# Restore preflight
+
+Owners upload a JSON backup, review a read-only plan, then confirm the selected SHA-256 digest. The plan upgrades readable legacy versions using the same path as restore and reports counts that will replace current business rows. Users, sessions and credentials stay installation-local. Up to 50 field-addressable validation diagnostics cover malformed sections, duplicate row IDs, invalid field types, missing references and unavailable uploaded assets. The preview reads database counts and local file availability; it does not copy assets, delete rows, change sequences or append audit records.
+
+The upload bytes are kept only in the LiveView process until confirmation or a new file selection. Confirmation passes those same bytes with their digest back through restore validation and the existing database transaction. This does not make file adoption transactional: the existing restore engine still adopts uploads before beginning its database transaction, so a failed restore may leave copied files for the sweep worker. No GST portal, payment API, cloud backup or paid service is involved.

@@ -2,7 +2,7 @@ defmodule QuantumBilling.DesignAssets.DesignAsset do
   @moduledoc """
   One uploaded image a business uses in its invoice designs.
 
-  `path` is what `QuantumBilling.Uploads.store/2` returned (`/uploads/<hash>.<ext>`),
+  `path` is what `QuantumBilling.Uploads.store/2` returned (`/uploads/biz_<id>-<hash>.<ext>`),
   and is set by the server, never cast from a form.
   """
   use Ecto.Schema

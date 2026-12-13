@@ -5,13 +5,23 @@ defmodule QuantumBilling.Settings do
 
   import Ecto.Query, warn: false
 
+  alias QuantumBilling.Accounts.Scope
+  alias QuantumBilling.Accounts.User
   alias QuantumBilling.Audit
+  alias QuantumBilling.Businesses.Business
+  alias QuantumBilling.Businesses.Membership
   alias QuantumBilling.Compliance
   alias QuantumBilling.Currency
   alias QuantumBilling.Events
   alias QuantumBilling.InstallationSettings
   alias QuantumBilling.Repo
+  alias QuantumBilling.SecurityAlerts
   alias QuantumBilling.Settings.Organization
+
+  @payee_fields Organization.payee_fields()
+
+  @doc "The settings fields that determine where customers pay."
+  def payee_fields, do: @payee_fields
 
   @doc """
   Subscribes the caller to settings changes.
@@ -57,21 +67,97 @@ defmodule QuantumBilling.Settings do
   @doc """
   Saves one section, inserting the row the first time: `{:ok, org}` or `{:error, changeset}`.
 
-  What changed goes to the audit log, secrets only as "changed". Pass
-  `audit: false` for the defaults a new business is seeded with.
+  Changes go to the audit log. Payee changes require an owner’s `:scope` and are always audited.
+  Pass `audit: false` for defaults when a new business is seeded.
   """
   def update_section(%Organization{} = organization, attrs, section, opts \\ []) do
-    changeset = change_organization(organization, attrs, section)
-    result = save(changeset, section)
+    changeset = organization |> change_organization(attrs, section) |> resolve_relay(section)
 
-    # Broadcast from the saving window, which has already re-rendered.
+    result =
+      if changeset.valid? and payee_changed?(changeset) do
+        save_payee_settings(changeset, attrs, section, Keyword.get(opts, :scope))
+      else
+        with {:ok, saved} <- save(changeset, section) do
+          if Keyword.get(opts, :audit, true), do: audit_section(changeset, section)
+          {:ok, saved}
+        end
+      end
+
     with {:ok, saved} <- result do
       Events.broadcast_from(Events.settings_topic(), {:settings_updated, saved})
-      if Keyword.get(opts, :audit, true), do: audit_section(changeset, section)
     end
 
     result
   end
+
+  defp save_payee_settings(original, attrs, section, scope) do
+    result =
+      Repo.transact(fn ->
+        if lock_payee_owner(scope) do
+          %{id: id} = ensure_organization()
+          organization = Repo.one!(from o in Organization, where: o.id == ^id, lock: "FOR UPDATE")
+          changeset = change_organization(organization, attrs, section)
+
+          with {:ok, saved} <- save(changeset, section),
+               :ok <- audit_section(changeset, section, user_id: scope.user.id) do
+            {:ok, {saved, payee_changed?(changeset)}}
+          end
+        else
+          errors =
+            Enum.reduce(@payee_fields, original, fn field, changeset ->
+              if Ecto.Changeset.changed?(changeset, field) do
+                Ecto.Changeset.add_error(
+                  changeset,
+                  field,
+                  "can only be changed by a business owner"
+                )
+              else
+                changeset
+              end
+            end)
+
+          {:error, %{errors | action: :update}}
+        end
+      end)
+
+    with {:ok, {saved, payee_changed?}} <- result do
+      if payee_changed?,
+        do:
+          SecurityAlerts.admin_event(
+            scope.business,
+            scope.user,
+            "changed invoice payment details"
+          )
+
+      {:ok, saved}
+    end
+  end
+
+  defp lock_payee_owner(%Scope{user: %User{id: user_id}, business: %Business{id: business_id}}) do
+    case Repo.business() do
+      %Business{id: ^business_id} ->
+        Repo.one(
+          from m in Membership,
+            join: business in assoc(m, :business),
+            where: m.user_id == ^user_id and m.business_id == ^business_id and m.role == "owner",
+            where: is_nil(business.archived_at),
+            select: m.id,
+            lock: "FOR SHARE"
+        ) != nil
+
+      _other ->
+        false
+    end
+  end
+
+  defp lock_payee_owner(_scope), do: false
+
+  defp payee_changed?(changeset) do
+    Enum.any?(@payee_fields, &Ecto.Changeset.changed?(changeset, &1))
+  end
+
+  defp resolve_relay(changeset, :smtp), do: Organization.validate_smtp_relay(changeset)
+  defp resolve_relay(changeset, _section), do: changeset
 
   # Client amounts, money custom fields and their defaults are minor units of
   # the business currency, so moving between two and three decimal places
@@ -137,17 +223,47 @@ defmodule QuantumBilling.Settings do
         section |> to_string() |> String.capitalize()
       end)
 
-  defp audit_section(changeset, section) do
-    changes = Audit.changes(changeset)
+  defp audit_section(changeset, section, opts \\ []) do
+    changes =
+      changeset
+      |> Audit.changes()
+      |> mask_audited_account_number()
 
-    if changes != %{} do
-      Audit.log_event(:settings_updated, "Settings", to_string(section),
-        label: section_title(section),
-        changes: changes,
-        details: %{section: to_string(section)}
-      )
+    if changes == %{} do
+      :ok
+    else
+      opts =
+        Keyword.merge(opts,
+          label: section_title(section),
+          changes: changes,
+          details: %{section: to_string(section)}
+        )
+
+      case Audit.log_event(:settings_updated, "Settings", to_string(section), opts) do
+        {:ok, _entry} -> :ok
+        {:error, _changeset} = error -> error
+      end
     end
   end
+
+  defp mask_audited_account_number(%{"bank_account_number" => account} = changes) do
+    Map.put(
+      changes,
+      "bank_account_number",
+      Map.new(account, fn {key, value} ->
+        {key, mask_account_number(value)}
+      end)
+    )
+  end
+
+  defp mask_audited_account_number(changes), do: changes
+
+  defp mask_account_number(nil), do: nil
+
+  defp mask_account_number(number) when byte_size(number) > 4,
+    do: "••••" <> String.slice(number, -4, 4)
+
+  defp mask_account_number(_short_number), do: "••••"
 
   # The Security section also holds the installation's sign-in rules, which
   # apply to every business: saved with the business's own fields, or neither.
@@ -174,7 +290,7 @@ defmodule QuantumBilling.Settings do
   end
 
   @doc "Financial years for the settings dropdown, newest first."
-  def financial_years(today \\ Date.utc_today(), back \\ 3, forward \\ 1) do
+  def financial_years(today \\ Compliance.local_date(), back \\ 3, forward \\ 1) do
     {current_start, _} = Compliance.financial_year(today)
 
     for offset <- forward..-back//-1 do

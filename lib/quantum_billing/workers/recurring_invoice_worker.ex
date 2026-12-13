@@ -8,6 +8,8 @@ defmodule QuantumBilling.Workers.RecurringInvoiceWorker do
   """
   use QuantumBilling.Worker,
     sweep: true,
+    # Before the working day where the business is.
+    local_time: ~T[07:00:00],
     queue: :recurring,
     max_attempts: 3,
     unique: [

@@ -912,7 +912,7 @@
           },
           "amount": {
             "type": "integer",
-            "description": "Must cover the grand total (minor units; 10^currency_exponent = one unit)"
+            "description": "Must cover the balance after credit and debit notes (minor units; 10^currency_exponent = one unit)"
           }
         },
         "additionalProperties": false,
@@ -1012,6 +1012,11 @@
               "Expired"
             ],
             "description": "Expired: Draft or Sent past valid_until. Moving valid_until later revives it"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Goes up by one on every edit. Send it back to accept or decline, so the answer applies only to the version the caller read"
           },
           "quotation_date": {
             "type": "string",
@@ -1461,8 +1466,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1471,8 +1476,8 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -1559,6 +1564,16 @@
               }
             }
           },
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "No valid key",
             "content": {
@@ -1569,28 +1584,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -1611,6 +1606,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -1667,16 +1672,6 @@
               }
             }
           },
-          "404": {
-            "description": "No such invoice (or in the Bin)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
             "description": "No valid key",
             "content": {
@@ -1687,8 +1682,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -1697,8 +1692,18 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "404": {
+            "description": "No such invoice (or in the Bin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -1743,8 +1748,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such invoice",
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -1763,16 +1768,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
             "content": {
@@ -1783,8 +1778,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
+          "404": {
+            "description": "No such invoice",
             "content": {
               "application/json": {
                 "schema": {
@@ -1805,6 +1800,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -1869,8 +1874,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such invoice",
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -1889,16 +1894,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
             "content": {
@@ -1909,8 +1904,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
+          "404": {
+            "description": "No such invoice",
             "content": {
               "application/json": {
                 "schema": {
@@ -1931,6 +1926,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -1976,38 +1981,8 @@
     "/invoices/{id}/e-invoice": {
       "post": {
         "summary": "Queue IRN registration",
-        "description": "India GST only. A VAT invoice, or any invoice of a VAT business, is refused with 409 and code `gst_only`.",
+        "description": "India GST only. A VAT invoice, or any invoice of a VAT business, is refused with 409 and code `gst_only`. An invoice without a client GSTIN (a domestic B2C supply, or an export, which is not supported yet) is refused with 409 and code `einvoice_not_applicable`.",
         "responses": {
-          "202": {
-            "description": "Queued",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "status": {
-                          "type": "string",
-                          "enum": [
-                            "queued"
-                          ]
-                        },
-                        "invoice_id": {
-                          "type": "integer"
-                        }
-                      },
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "data"
-                  ]
-                }
-              }
-            }
-          },
           "200": {
             "description": "Already registered",
             "content": {
@@ -2038,8 +2013,38 @@
               }
             }
           },
-          "404": {
-            "description": "No such invoice",
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "queued"
+                          ]
+                        },
+                        "invoice_id": {
+                          "type": "integer"
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -2058,16 +2063,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
             "content": {
@@ -2078,8 +2073,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
+          "404": {
+            "description": "No such invoice",
             "content": {
               "application/json": {
                 "schema": {
@@ -2100,6 +2095,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -2165,8 +2170,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such invoice",
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -2185,16 +2190,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
             "content": {
@@ -2205,8 +2200,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
+          "404": {
+            "description": "No such invoice",
             "content": {
               "application/json": {
                 "schema": {
@@ -2227,6 +2222,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -2321,8 +2326,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2331,8 +2336,8 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -2387,6 +2392,26 @@
               }
             }
           },
+          "401": {
+            "description": "No valid key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "No such note",
             "content": {
@@ -2397,8 +2422,68 @@
               }
             }
           },
+          "429": {
+            "description": "Rate limited; see retry-after",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "credit_notes:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/credit-notes/{id}/pdf": {
+      "get": {
+        "summary": "Download a credit or debit note as a PDF",
+        "description": "Uses the same business scope and visibility rules as the JSON note detail. The recipient's billing address is included only when the key also has clients:read. Phone and email are omitted.",
+        "responses": {
+          "200": {
+            "description": "Note PDF attachment",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
           "401": {
             "description": "No valid key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such note",
             "content": {
               "application/json": {
                 "schema": {
@@ -2417,8 +2502,8 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "503": {
+            "description": "The note PDF could not be rendered (pdf_unavailable)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2493,8 +2578,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2503,8 +2588,8 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -2591,6 +2676,16 @@
               }
             }
           },
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "No valid key",
             "content": {
@@ -2601,28 +2696,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -2643,6 +2718,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -2699,16 +2784,6 @@
               }
             }
           },
-          "404": {
-            "description": "No such client",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
             "description": "No valid key",
             "content": {
@@ -2719,8 +2794,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2729,8 +2804,18 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "404": {
+            "description": "No such client",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -2805,8 +2890,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2815,8 +2900,8 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -2905,16 +2990,6 @@
               }
             }
           },
-          "404": {
-            "description": "No such e-way bill",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
             "description": "No valid key",
             "content": {
@@ -2925,8 +3000,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -2935,8 +3010,18 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "404": {
+            "description": "No such e-way bill",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -3011,8 +3096,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -3021,8 +3106,8 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -3118,6 +3203,16 @@
               }
             }
           },
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "No valid key",
             "content": {
@@ -3128,28 +3223,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -3170,6 +3245,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -3226,16 +3311,6 @@
               }
             }
           },
-          "404": {
-            "description": "No such quotation (or in the Bin)",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "401": {
             "description": "No valid key",
             "content": {
@@ -3246,8 +3321,8 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
+          "403": {
+            "description": "The key lacks this scope",
             "content": {
               "application/json": {
                 "schema": {
@@ -3256,8 +3331,18 @@
               }
             }
           },
-          "403": {
-            "description": "The key lacks this scope",
+          "404": {
+            "description": "No such quotation (or in the Bin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -3302,8 +3387,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such quotation (or in the Bin)",
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -3322,16 +3407,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
             "content": {
@@ -3342,8 +3417,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
+          "404": {
+            "description": "No such quotation (or in the Bin)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3364,6 +3439,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -3429,8 +3514,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such quotation (or in the Bin)",
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -3449,16 +3534,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
             "content": {
@@ -3469,8 +3544,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
+          "404": {
+            "description": "No such quotation (or in the Bin)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3491,6 +3566,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -3522,17 +3607,27 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": false
+                "additionalProperties": false,
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Revision last fetched by the caller."
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
               }
             }
           }
         },
-        "description": "Draft or Sent, and not expired. Otherwise 409 `invalid_transition`. Send an empty object or no body."
+        "description": "Accept a Draft or Sent quotation only when the supplied revision is still current. A stale revision returns 409 `stale_revision`; invalid transitions return 409 `invalid_transition`."
       }
     },
     "/quotations/{id}/decline": {
@@ -3557,8 +3652,8 @@
               }
             }
           },
-          "404": {
-            "description": "No such quotation (or in the Bin)",
+          "400": {
+            "description": "Missing Idempotency-Key, or bad parameters",
             "content": {
               "application/json": {
                 "schema": {
@@ -3577,16 +3672,6 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limited; see retry-after",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "403": {
             "description": "The key lacks this scope",
             "content": {
@@ -3597,8 +3682,8 @@
               }
             }
           },
-          "400": {
-            "description": "Missing Idempotency-Key, or bad parameters",
+          "404": {
+            "description": "No such quotation (or in the Bin)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3619,6 +3704,16 @@
           },
           "422": {
             "description": "Validation failed, or Idempotency-Key reused with a different body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
             "content": {
               "application/json": {
                 "schema": {
@@ -3650,17 +3745,27 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "additionalProperties": false
+                "additionalProperties": false,
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Revision last fetched by the caller."
+                  }
+                },
+                "required": [
+                  "revision"
+                ]
               }
             }
           }
         },
-        "description": "Draft or Sent. Otherwise 409 `invalid_transition`. Send an empty object or no body."
+        "description": "Decline a Draft or Sent quotation only when the supplied revision is still current. A stale revision returns 409 `stale_revision`; invalid transitions return 409 `invalid_transition`."
       }
     }
   }

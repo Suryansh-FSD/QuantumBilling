@@ -254,7 +254,7 @@ defmodule QuantumBilling.AccountsTest do
     test "an invitation whose email is refused is not left pending, and is logged" do
       owner = owner_fixture()
 
-      # A relay on a closed local port: refused at once, without the network.
+      # A private relay: refused before connecting, without the network.
       QuantumBilling.Settings.ensure_organization()
 
       Repo.update_all(QuantumBilling.Settings.Organization,
@@ -270,7 +270,7 @@ defmodule QuantumBilling.AccountsTest do
                  &"http://localhost/#{&1}"
                )
 
-      assert message =~ "127.0.0.1"
+      assert message =~ "not allowed"
       assert Accounts.list_invitations(Businesses.default!()) == []
 
       assert [%{kind: "account", status: "failed"}] = deliveries_to("invited@example.com")

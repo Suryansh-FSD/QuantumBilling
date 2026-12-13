@@ -167,14 +167,14 @@ defmodule QuantumBilling.InvoicesTest do
       assert invoice.cgst_amount + invoice.sgst_amount == 950_000
     end
 
-    test "splits an odd tax without losing a paisa" do
-      # 5% of ₹10.10 is 50.5 paise, rounded to 51 — halving twice would give 25 + 25.
+    test "rounds each intra-state half rate independently" do
       attrs = attrs(%{"items" => %{"0" => item(%{"rate" => "10.10", "tax_rate" => "5"})}})
 
       assert {:ok, invoice} = Invoices.create_invoice(attrs)
 
-      assert invoice.cgst_amount + invoice.sgst_amount == 51
-      assert invoice.grand_total == invoice.taxable_value + 51 + invoice.round_off
+      assert invoice.cgst_amount == 25
+      assert invoice.sgst_amount == 25
+      assert invoice.grand_total == invoice.taxable_value + 50 + invoice.round_off
     end
 
     test "a fractional quantity at a rate with paise is worked out to the paisa" do
@@ -276,6 +276,69 @@ defmodule QuantumBilling.InvoicesTest do
       {:ok, inter} = Invoices.create_invoice(attrs(%{"place_of_supply" => "Karnataka (29)"}))
 
       assert intra.grand_total == inter.grand_total
+    end
+  end
+
+  # Saved before each half was rounded on its own: 555.61 at 18% charged
+  # 100.01 as 50.00 + 50.01, and 655.62 was rounded up by 0.38.
+  describe "re-saving an issued invoice" do
+    setup :setup_company
+
+    setup do
+      {:ok, invoice} =
+        Invoices.create_invoice(attrs(%{"items" => %{"0" => item(%{"rate" => "555.61"})}}))
+
+      Repo.update!(
+        Ecto.Changeset.change(invoice, status: "Sent", sgst_amount: 5_001, round_off: 38)
+      )
+
+      %{invoice: Invoices.get_invoice!(invoice.id)}
+    end
+
+    defp heads(invoice),
+      do: {invoice.cgst_amount, invoice.sgst_amount, invoice.round_off, invoice.grand_total}
+
+    defp line_params(invoice, over) do
+      [line] = invoice.items
+
+      %{
+        "items" => %{
+          "0" => item(Map.merge(%{"id" => to_string(line.id), "rate" => "555.61"}, over))
+        }
+      }
+    end
+
+    test "keeps the totals it was issued with when only its remarks change", %{invoice: invoice} do
+      {:ok, saved} = Invoices.update_invoice(invoice, %{"remarks" => "Paid by NEFT"})
+
+      assert saved.remarks == "Paid by NEFT"
+      assert heads(saved) == {5_000, 5_001, 38, 65_600}
+    end
+
+    test "keeps them when its lines come back unchanged", %{invoice: invoice} do
+      {:ok, saved} = Invoices.update_invoice(invoice, line_params(invoice, %{}))
+
+      assert heads(saved) == {5_000, 5_001, 38, 65_600}
+    end
+
+    test "works them out again when a line changes", %{invoice: invoice} do
+      {:ok, saved} = Invoices.update_invoice(invoice, line_params(invoice, %{"quantity" => "2"}))
+
+      # 1,111.22 at 9% is 100.0098 each way.
+      assert {saved.cgst_amount, saved.sgst_amount} == {10_001, 10_001}
+    end
+
+    test "works them out again when the place of supply changes", %{invoice: invoice} do
+      {:ok, saved} = Invoices.update_invoice(invoice, %{"place_of_supply" => "Karnataka (29)"})
+
+      assert {saved.cgst_amount, saved.sgst_amount, saved.igst_amount} == {0, 0, 10_001}
+    end
+
+    test "a draft is worked out again on every save", %{invoice: invoice} do
+      draft = Repo.update!(Ecto.Changeset.change(invoice, status: "Draft"))
+      {:ok, saved} = Invoices.update_invoice(draft, %{"remarks" => "Revised"})
+
+      assert heads(saved) == {5_000, 5_000, 39, 65_600}
     end
   end
 

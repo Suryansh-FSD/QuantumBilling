@@ -75,7 +75,7 @@ defmodule QuantumBilling.Invoices.InvoiceItem do
   defp common(changeset, attrs, definitions, currency) do
     changeset
     |> Money.cast_amount(attrs, :rate, currency)
-    |> validate_required([:description])
+    |> validate_required([:description, :rate])
     |> validate_length(:description, max: 500)
     |> validate_length(:hsn_sac, max: 20)
     |> validate_number(:quantity, greater_than: 0, less_than: 1_000_000_000_000)

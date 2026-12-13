@@ -29,15 +29,6 @@ defmodule QuantumBillingWeb.Legal.LegalComponents do
     """
   end
 
-  @doc "Renders a small heading inside a section."
-  slot :inner_block, required: true
-
-  def legal_subhead(assigns) do
-    ~H"""
-    <h3 class="pt-1 text-sm font-semibold text-base-content">{render_slot(@inner_block)}</h3>
-    """
-  end
-
   @doc """
   Renders a bulleted list inside a legal section.
   """

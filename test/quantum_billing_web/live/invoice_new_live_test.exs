@@ -520,6 +520,23 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       # Updated in place, not deleted and re-created.
       assert Enum.map(Enum.take(items, 2), & &1.id) == Enum.map(invoice.items, & &1.id)
     end
+
+    # Saved before each half was rounded on its own: 50.00 + 50.01, rounded
+    # up by 0.38. The form sends every field and line back.
+    test "re-saving a sent invoice unchanged keeps the tax it was issued with", %{conn: conn} do
+      {:ok, invoice} =
+        Invoices.create_invoice(valid_params(%{"items" => %{"0" => line("Odd", "555.61", 0)}}))
+
+      QuantumBilling.Repo.update!(
+        Ecto.Changeset.change(invoice, status: "Sent", sgst_amount: 5_001, round_off: 38)
+      )
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}/edit")
+      view |> form("#invoice-form") |> render_submit()
+
+      saved = Invoices.get_invoice!(invoice.id)
+      assert {saved.cgst_amount, saved.sgst_amount, saved.round_off} == {5_000, 5_001, 38}
+    end
   end
 
   describe "client autofill" do
@@ -849,6 +866,37 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       view |> form("#invoice-form", %{"invoice" => params}) |> render_submit()
 
       assert Invoices.list_invoices() == []
+    end
+
+    test "a blank line rate shows an error and can be corrected to zero", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      html =
+        view
+        |> form("#invoice-form", %{
+          "invoice" => valid_params(%{"items" => %{"0" => line("Sample", "", 0)}})
+        })
+        |> render_submit()
+
+      assert has_element?(view, "#invoice-item-0 .qb-field-error", "can't be blank")
+      assert has_element?(view, ~s(#invoice-item-0 input[name$="[rate]"][aria-invalid="true"]))
+      assert html =~ "Please fix the highlighted fields."
+
+      # A bare input like the rest of the row: no form-field wrapper, no typing delay.
+      refute has_element?(view, "#invoice-item-0 .fieldset")
+      refute has_element?(view, ~s(#invoice-item-0 input[name$="[rate]"][phx-debounce]))
+      assert Invoices.list_invoices() == []
+
+      assert {:error, {:live_redirect, %{to: path}}} =
+               view
+               |> form("#invoice-form", %{
+                 "invoice" => valid_params(%{"items" => %{"0" => line("Sample", "0", 0)}})
+               })
+               |> render_submit()
+
+      assert [row] = Invoices.list_invoices()
+      assert path == "/invoices/#{row.id}"
+      assert [%{rate: 0}] = Invoices.get_invoice!(row.id).items
     end
 
     test "a due date before the invoice date is refused", %{conn: conn} do

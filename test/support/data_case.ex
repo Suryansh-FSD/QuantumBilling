@@ -32,6 +32,14 @@ defmodule QuantumBilling.DataCase do
     QuantumBilling.Repo.put_business(QuantumBilling.Businesses.default!())
   end
 
+  def remove_upload_on_exit(path) do
+    business = QuantumBilling.Repo.business()
+
+    on_exit(fn ->
+      QuantumBilling.Repo.with_business(business, fn -> QuantumBilling.Uploads.delete(path) end)
+    end)
+  end
+
   @doc """
   Changeset errors as a map of messages.
 

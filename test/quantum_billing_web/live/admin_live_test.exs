@@ -96,6 +96,7 @@ defmodule QuantumBillingWeb.AdminLiveTest do
       assert has_element?(view, ~s(#health-database[data-status="ok"]))
       assert has_element?(view, "#admin-upgrade")
 
+      assert has_element?(view, "#health-refresh .icon-spin-on-load")
       view |> element("#health-refresh") |> render_click()
       assert has_element?(view, "#health-database")
     end

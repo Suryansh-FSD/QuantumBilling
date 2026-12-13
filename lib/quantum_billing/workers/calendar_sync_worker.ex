@@ -8,6 +8,7 @@ defmodule QuantumBilling.Workers.CalendarSyncWorker do
   """
   use QuantumBilling.Worker,
     sweep: true,
+    local_time: ~T[08:30:00],
     queue: :maintenance,
     max_attempts: 3,
     unique: [period: 60, states: [:available, :scheduled, :retryable]]

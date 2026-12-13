@@ -8,6 +8,7 @@ defmodule QuantumBilling.Accounts.TwoFactor do
   """
 
   import Ecto.Changeset
+  import Ecto.Query, only: [from: 2]
 
   alias QuantumBilling.Accounts.User
   alias QuantumBilling.Repo
@@ -34,42 +35,79 @@ defmodule QuantumBilling.Accounts.TwoFactor do
 
   def pending?(_user), do: false
 
-  @doc "Generates and stores a fresh secret, leaving 2FA off. Runs each time setup opens."
+  @doc "Starts or restarts setup for an account without confirmed 2FA."
   def start_enrolment(%User{} = user) do
-    user
-    |> change(%{
-      totp_secret: NimbleTOTP.secret(),
-      totp_confirmed_at: nil,
-      totp_last_used_at: nil,
-      recovery_codes: []
-    })
-    |> Repo.update()
+    with_locked_user(user, fn current ->
+      if enabled?(current) do
+        {:error, :already_enabled}
+      else
+        current
+        |> change(%{
+          totp_secret: NimbleTOTP.secret(),
+          totp_last_used_at: nil,
+          recovery_codes: []
+        })
+        |> Repo.update()
+      end
+    end)
   end
 
   @doc """
-  Turns 2FA on once `code` checks out: `{:ok, user, recovery_codes}` or `{:error, :invalid_code}`.
+  Turns 2FA on once `code` checks out for the current pending enrolment.
+  Returns `{:ok, user, recovery_codes}` or an error.
   """
-  def confirm_enrolment(%User{totp_secret: secret} = user, code) when is_binary(secret) do
-    if valid_totp?(secret, code, user.totp_last_used_at) do
-      {plain, hashed} = generate_recovery_codes()
-      now = DateTime.utc_now(:second)
+  def confirm_enrolment(%User{} = user, code) do
+    result =
+      with_locked_user(user, fn current ->
+        cond do
+          not same_pending_enrolment?(user, current) ->
+            {:error, :not_enrolling}
 
-      {:ok, user} =
-        user
-        |> change(%{
-          totp_confirmed_at: now,
-          totp_last_used_at: now,
-          recovery_codes: hashed
-        })
-        |> Repo.update()
+          not valid_totp?(current.totp_secret, code, current.totp_last_used_at) ->
+            {:error, :invalid_code}
 
+          true ->
+            complete_enrolment(current)
+        end
+      end)
+
+    with {:ok, {user, plain}} <- result do
       {:ok, user, plain}
-    else
-      {:error, :invalid_code}
     end
   end
 
-  def confirm_enrolment(%User{}, _code), do: {:error, :not_enrolling}
+  defp complete_enrolment(user) do
+    {plain, hashed} = generate_recovery_codes()
+    now = DateTime.utc_now(:second)
+
+    user = change(user, %{totp_confirmed_at: now, totp_last_used_at: now, recovery_codes: hashed})
+
+    with {:ok, user} <- Repo.update(user), do: {:ok, {user, plain}}
+  end
+
+  @doc "Discards the matching pending setup. Returns `{:error, :not_pending}` if it has ended."
+  def cancel_enrolment(%User{} = user) do
+    with_locked_user(user, fn current ->
+      if same_pending_enrolment?(user, current),
+        do: clear_credentials(current),
+        else: {:error, :not_pending}
+    end)
+  end
+
+  defp same_pending_enrolment?(user, current) do
+    pending?(user) and pending?(current) and user.totp_secret == current.totp_secret
+  end
+
+  # A second tab can confirm or replace the setup before the original tab submits.
+  # Read and change the persisted state under the same lock.
+  defp with_locked_user(user, fun) do
+    Repo.transact(fn ->
+      case Repo.get(from(u in User, lock: "FOR UPDATE"), user.id) do
+        nil -> {:error, :not_found}
+        current -> fun.(%{current | authenticated_at: user.authenticated_at})
+      end
+    end)
+  end
 
   @doc """
   Checks a TOTP or recovery code at sign-in: `{:ok, user}` or `{:error, :invalid_code}`. Recovery codes are consumed.
@@ -104,7 +142,9 @@ defmodule QuantumBilling.Accounts.TwoFactor do
   @doc """
   Switches 2FA off and discards the secret and every recovery code.
   """
-  def disable(%User{} = user) do
+  def disable(%User{} = user), do: clear_credentials(user)
+
+  defp clear_credentials(user) do
     user
     |> change(%{
       totp_secret: nil,

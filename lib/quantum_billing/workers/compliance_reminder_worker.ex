@@ -7,7 +7,13 @@ defmodule QuantumBilling.Workers.ComplianceReminderWorker do
   Compliance page is not reminded about. Hand-added tasks are always
   reminded, with their own lead time; timed ones go to `TaskReminderWorker`.
   """
-  use QuantumBilling.Worker, sweep: true, queue: :maintenance, max_attempts: 3
+  # After the recurring run, before the working day where the business is: a
+  # filing reminder is only useful if it is in the feed when somebody opens the app.
+  use QuantumBilling.Worker,
+    sweep: true,
+    local_time: ~T[08:00:00],
+    queue: :maintenance,
+    max_attempts: 3
 
   require Logger
 
@@ -79,11 +85,11 @@ defmodule QuantumBilling.Workers.ComplianceReminderWorker do
   defp today(%{"today" => date}) when is_binary(date) do
     case Date.from_iso8601(date) do
       {:ok, parsed} -> parsed
-      _unparseable -> Date.utc_today()
+      _unparseable -> Compliance.local_date()
     end
   end
 
-  defp today(_args), do: Date.utc_today()
+  defp today(_args), do: Compliance.local_date()
 
   # A fixed day in a test means the whole of it; otherwise the clock decides,
   # so a task reminding at 4 pm is not reminded at this morning's run.

@@ -147,6 +147,42 @@ defmodule QuantumBillingWeb.PublicInvoiceLiveTest do
     refute has_element?(view, ~s(button[phx-click="pay_now"]))
   end
 
+  test "refreshes the amount due after a note and pays it through a new link", %{conn: conn} do
+    client = Repo.insert!(%QuantumBilling.Clients.Client{name: "Example Buyer"})
+
+    invoice =
+      Repo.insert!(%Invoice{
+        invoice_number: "INV-9913",
+        invoice_date: ~D[2026-03-01],
+        place_of_supply: "Maharashtra",
+        company_state: "Maharashtra",
+        client_id: client.id,
+        client_name: client.name,
+        public_token: "tok_test_public_9913",
+        taxable_value: 100_000,
+        cgst_amount: 9_000,
+        sgst_amount: 9_000,
+        grand_total: 118_000,
+        razorpay_payment_link_id: "plink_old",
+        razorpay_payment_url: "https://rzp.io/i/old"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/pay/#{invoice.public_token}")
+
+    assert {:ok, _note} =
+             QuantumBilling.CreditNotes.create_credit_note_for_invoice(invoice, %{
+               "grand_total" => "236"
+             })
+
+    assert has_element?(view, "#upi-payment h2", "944")
+    assert {:error, {:redirect, %{to: url}}} = render_click(element(view, "#pay-now"))
+
+    replaced = Repo.reload!(invoice)
+    assert url == replaced.razorpay_payment_url
+    assert replaced.razorpay_payment_link_amount == 94_400
+    refute replaced.razorpay_payment_link_id == "plink_old"
+  end
+
   test "an invoice cancelled while the page was open is not sent to pay", %{conn: conn} do
     invoice =
       Repo.insert!(%Invoice{

@@ -25,6 +25,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   alias QuantumBilling.Settings.Organization
   alias QuantumBilling.Tax
   alias QuantumBilling.TaxRates.TaxRate
+  alias QuantumBillingWeb.HsnSuggestions
 
   attr :step, :integer, required: true
   attr :title, :string, required: true
@@ -188,6 +189,10 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   attr :summary, :map, required: true, doc: "the applied changeset, for line figures"
   attr :item_definitions, :list, default: []
 
+  attr :hsn, :map,
+    default: nil,
+    doc: "HSN/SAC suggestion state (`QuantumBillingWeb.HsnSuggestions`); nil turns them off"
+
   @doc "Card: the lines, with add, remove and a live amount per line."
   def items_section(assigns) do
     ~H"""
@@ -226,8 +231,11 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
             </tr>
           </thead>
 
-          <%!-- inputs_for keeps stored row ids (no duplicate rows on edit); skip_hidden because an input is invalid directly in tbody. --%>
-          <tbody id={"#{@form.name}-items"}>
+          <%!-- inputs_for keeps stored row ids (no duplicate rows on edit); skip_hidden because an input is invalid directly in tbody.
+               phx-hook must be a plain string: LiveView only expands ".HsnSuggest" to the
+               full hook name then. The hook does nothing while no HSN/SAC panel is open
+               (always, on a VAT form). --%>
+          <tbody id={"#{@form.name}-items"} phx-hook=".HsnSuggest">
             <.inputs_for :let={item_f} field={@form[:items]} skip_hidden>
               <tr
                 id={"#{@form.name}-item-#{item_f.index}"}
@@ -253,6 +261,9 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                     value={item_f[:description].value}
                     placeholder="Item or service"
                     required
+                    phx-debounce={@hsn && "300"}
+                    autocomplete={@hsn && "off"}
+                    data-hsn-input={@hsn != nil}
                     class={form_input_class()}
                   />
                 </td>
@@ -263,9 +274,14 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                     id={item_f[:hsn_sac].id}
                     name={item_f[:hsn_sac].name}
                     value={item_f[:hsn_sac].value}
-                    placeholder={if !@vat?, do: "998313"}
+                    placeholder={if @vat?, do: nil, else: "e.g. 9401"}
+                    phx-debounce={@hsn && "300"}
+                    autocomplete={@hsn && "off"}
+                    aria-describedby={@hsn && "#{@form.name}-hsn-note-#{item_f.index}"}
+                    data-hsn-input={@hsn != nil}
                     class={form_input_class()}
                   />
+                  <.hsn_assist :if={@hsn} hsn={@hsn} form={@form} index={to_string(item_f.index)} />
                 </td>
 
                 <td class="py-2 pr-2 align-top">
@@ -292,6 +308,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                   </select>
                 </td>
 
+                <%!-- A bare input like its neighbours: no wrapper margin, no typing delay. --%>
                 <td class="py-2 pr-2 align-top">
                   <input
                     type="number"
@@ -300,8 +317,16 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                     id={item_f[:rate].id}
                     name={item_f[:rate].name}
                     value={money_input(item_f[:rate].value, @currency)}
-                    class={form_input_class()}
+                    aria-label="Unit rate"
+                    aria-invalid={rate_errors(item_f) != [] && "true"}
+                    class={[form_input_class(), rate_errors(item_f) != [] && form_error_class()]}
                   />
+                  <p
+                    :for={msg <- rate_errors(item_f)}
+                    class="qb-field-error mt-1 flex items-center gap-1 text-2xs text-error"
+                  >
+                    <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" /> {msg}
+                  </p>
                 </td>
 
                 <td :if={@vat?} class="py-2 pr-2 align-top">
@@ -372,6 +397,33 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                   </label>
                 </td>
               </tr>
+              <%!-- A row of its own, full width: inside the HSN cell the list would be
+                   clipped by the table's horizontal scroll. --%>
+              <tr
+                :if={@hsn && hsn_row?(@hsn, to_string(item_f.index))}
+                id={"#{@form.name}-hsn-row-#{item_f.index}"}
+              >
+                <td colspan="9" class="pb-3">
+                  <p
+                    :if={notice_for(@hsn.notice, to_string(item_f.index))}
+                    aria-hidden="true"
+                    class="ml-12 rounded-field bg-warning/10 px-2 py-1 text-xs text-base-content/70"
+                  >
+                    <.icon name="hero-light-bulb" class="mr-1 size-3.5 align-text-bottom" />{notice_for(
+                      @hsn.notice,
+                      to_string(item_f.index)
+                    )}
+                  </p>
+                  <.hsn_panel
+                    :if={hsn_panel_open?(@hsn, to_string(item_f.index))}
+                    hsn={@hsn}
+                    form={@form}
+                    index={to_string(item_f.index)}
+                    code={item_f[:hsn_sac].value}
+                    rate={item_f[:tax_rate].value}
+                  />
+                </td>
+              </tr>
               <tr
                 :if={@item_definitions != []}
                 id={"#{@form.name}-item-fields-#{item_f.index}"}
@@ -390,6 +442,52 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           </tbody>
         </table>
       </div>
+
+      <%!-- The <tbody> hook above. Extracted at compile time; renders nothing. --%>
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".HsnSuggest">
+        // Keyboard for a row's HSN/SAC suggestions, while they are open:
+        //   * ArrowDown / ArrowUp, from the row's description or HSN/SAC box,
+        //     the "Find HSN/SAC" search or a suggestion, move through the
+        //     suggestions. Other fields (quantity, the GST rate) keep their keys.
+        //   * Enter picks the focused suggestion (they are buttons). In the
+        //     search box it moves to the first result and never submits, so
+        //     it cannot save the document.
+        //   * Escape closes the suggestions.
+        export default {
+          mounted() {
+            this.el.addEventListener("keydown", (event) => {
+              if (event.isComposing || !this.el.querySelector("[data-hsn-panel]")) return
+
+              if (event.key === "Escape") {
+                event.preventDefault()
+                this.pushEvent("close_hsn", {})
+                return
+              }
+
+              const options = [...this.el.querySelectorAll("[data-hsn-option]")]
+
+              if (event.key === "Enter" && event.target.matches("[data-hsn-lookup]")) {
+                event.preventDefault()
+                if (options.length > 0) options[0].focus()
+                return
+              }
+
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+              if (!event.target.matches("[data-hsn-input], [data-hsn-lookup], [data-hsn-option]")) return
+              if (options.length === 0) return
+
+              event.preventDefault()
+              const at = options.indexOf(document.activeElement)
+              const next =
+                event.key === "ArrowDown"
+                  ? (at + 1) % options.length
+                  : (at - 1 + options.length) % options.length
+
+              options[next].focus()
+            })
+          }
+        }
+      </script>
 
       <p :for={msg <- item_errors(@form)} class="mt-2 flex items-center gap-1 text-2xs text-error">
         <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" />{msg}
@@ -568,6 +666,192 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
     """
   end
 
+  attr :hsn, :map, required: true
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :index, :string, required: true
+
+  # Under the HSN/SAC box: the "Suggested" tag and the "please verify" note
+  # for screen readers. The suggestions and the search are in the row below
+  # (`hsn_panel/1`); their keyboard hook is in `items_section/1`.
+  defp hsn_assist(assigns) do
+    assigns =
+      assigns
+      |> assign(:suggested?, MapSet.member?(assigns.hsn.suggested, assigns.index))
+      |> assign(:notice, notice_for(assigns.hsn.notice, assigns.index))
+
+    ~H"""
+    <span
+      :if={@suggested?}
+      id={"#{@form.name}-hsn-suggested-#{@index}"}
+      class="mt-1 inline-flex rounded-full border border-warning/50 bg-warning/15 px-1.5 py-0.5 text-2xs font-semibold text-base-content/80"
+    >
+      Suggested
+    </span>
+
+    <%!-- Always present, so screen readers announce the note when it fills.
+         It is shown, full width, in the row below (`hsn_panel`). --%>
+    <p id={"#{@form.name}-hsn-note-#{@index}"} aria-live="polite" class="sr-only">
+      {@notice}
+    </p>
+    """
+  end
+
+  attr :hsn, :map, required: true
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :index, :string, required: true
+  attr :code, :any, default: nil, doc: "the row's HSN/SAC as it is now"
+  attr :rate, :any, default: nil, doc: "the row's GST rate as it is now"
+
+  # The suggestions for a row, or its "Find HSN/SAC" search.
+  defp hsn_panel(assigns) do
+    assigns = assign(assigns, :lookup?, assigns.hsn.lookup == assigns.index)
+
+    ~H"""
+    <div
+      id={"#{@form.name}-hsn-panel-#{@index}"}
+      data-hsn-panel
+      class="ml-12 max-w-xl rounded-box border border-base-300 bg-base-100 p-2 shadow-sm"
+    >
+      <%= if @lookup? do %>
+        <label for={"#{@form.name}-hsn-lookup-#{@index}"} class="sr-only">
+          Search HSN/SAC by item or code
+        </label>
+        <input
+          type="search"
+          id={"#{@form.name}-hsn-lookup-#{@index}"}
+          name="hsn_lookup"
+          value={@hsn.query}
+          placeholder="Search by item or code"
+          phx-debounce="300"
+          phx-mounted={Phoenix.LiveView.JS.focus()}
+          autocomplete="off"
+          data-hsn-lookup
+          class={form_input_class()}
+        />
+        <.hsn_options
+          options={HsnSuggestions.lookup_results(@hsn)}
+          hsn={@hsn}
+          form={@form}
+          index={@index}
+          code={@code}
+          rate={@rate}
+        />
+        <p
+          :if={
+            String.trim(@hsn.query) != "" and
+              HsnSuggestions.lookup_results(@hsn) == []
+          }
+          class="px-1 py-2 text-xs text-base-content/60"
+        >
+          Nothing in the built-in list matches. The list covers common items only.
+        </p>
+      <% else %>
+        <p class="px-1 pb-1 text-2xs font-semibold uppercase tracking-wider text-base-content/45">
+          {if @hsn.from == :code, do: "Matching codes", else: "Suggested HSN/SAC"}
+        </p>
+        <.hsn_options
+          options={@hsn.list}
+          hsn={@hsn}
+          form={@form}
+          index={@index}
+          code={@code}
+          rate={@rate}
+        />
+        <p :if={@hsn.list == []} class="px-1 py-2 text-xs text-base-content/60">
+          No match. Nothing has been filled in.
+        </p>
+      <% end %>
+
+      <div class="mt-1 flex items-center justify-between border-t border-base-200 px-1 pt-2 text-xs">
+        <button
+          :if={!@lookup?}
+          type="button"
+          id={"#{@form.name}-hsn-find-#{@index}"}
+          phx-click="hsn_lookup_open"
+          phx-value-index={@index}
+          class="font-semibold text-primary hover:underline"
+        >
+          Find HSN/SAC
+        </button>
+        <.link
+          :if={@lookup?}
+          href={~p"/hsn-finder"}
+          target="_blank"
+          rel="noopener"
+          class="font-semibold text-primary hover:underline"
+        >
+          Open the HSN finder
+        </.link>
+        <button
+          type="button"
+          phx-click="close_hsn"
+          class="text-base-content/60 hover:text-base-content"
+        >
+          Close <span class="sr-only">suggestions</span>
+        </button>
+      </div>
+    </div>
+    """
+  end
+
+  defp hsn_panel_open?(hsn, index), do: hsn.open == index or hsn.lookup == index
+
+  defp hsn_row?(hsn, index),
+    do: hsn_panel_open?(hsn, index) or notice_for(hsn.notice, index) != nil
+
+  attr :options, :list, required: true
+  attr :hsn, :map, required: true
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :index, :string, required: true
+  attr :code, :any, required: true
+  attr :rate, :any, required: true
+
+  # A pick that would replace a code or rate the user did not get from a
+  # suggestion asks first (`HsnSuggestions.confirm_pick?/5`).
+  defp hsn_options(assigns) do
+    ~H"""
+    <ul
+      :if={@options != []}
+      role="listbox"
+      aria-label="HSN/SAC suggestions"
+      class="max-h-64 overflow-y-auto"
+    >
+      <li :for={option <- @options} role="presentation">
+        <button
+          type="button"
+          role="option"
+          aria-selected="false"
+          data-hsn-option
+          phx-click="pick_hsn"
+          phx-value-index={@index}
+          phx-value-code={option.code}
+          phx-value-rate={option.rate}
+          data-confirm={
+            HsnSuggestions.confirm_pick?(@hsn, @index, @code, @rate, option) &&
+              HsnSuggestions.confirm_message(option)
+          }
+          class="flex w-full flex-col gap-0.5 rounded-field px-2 py-1.5 text-left hover:bg-base-200 focus:bg-base-200 focus:outline-none"
+        >
+          <span class="flex items-center gap-2 text-xs">
+            <span class="font-semibold tabular-nums">{option.code}</span>
+            <span class="rounded bg-base-200 px-1 text-2xs font-semibold">{type_label(option)}</span>
+            <span class="tabular-nums">{option.rate}%</span>
+            <span class="ml-auto text-2xs text-base-content/45">
+              {if option.source == :history, do: "Used before", else: "HSN finder"}
+            </span>
+          </span>
+          <span class="line-clamp-2 text-2xs text-base-content/60">{option.description}</span>
+        </button>
+      </li>
+    </ul>
+    """
+  end
+
+  defp type_label(%{type: type}), do: type |> to_string() |> String.upcase()
+
+  defp notice_for({index, text}, index), do: text
+  defp notice_for(_notice, _index), do: nil
+
   attr :prefix, :string, required: true
   attr :item, Ecto.Changeset, required: true
   attr :summary, :map, required: true
@@ -603,7 +887,16 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         %{tax: 0, total: amount}
 
       summary.tax_regime != "vat" ->
-        tax = InvoiceItem.tax(item)
+        {cgst, sgst, igst} =
+          QuantumBilling.Tax.GST.line_heads(
+            item,
+            QuantumBilling.Invoices.Invoice.intra_state?(
+              summary.place_of_supply,
+              summary.company_state
+            )
+          )
+
+        tax = cgst + sgst + igst
         %{tax: tax, total: amount + tax}
 
       summary.reverse_charge or not is_integer(item.tax_rate_bp) ->
@@ -620,6 +913,13 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
 
   defp selected_rate?(item_f, rate),
     do: to_string(item_f[:tax_rate_id].value) == to_string(rate.id)
+
+  # A line's rate errors, shown once the rate has been touched or the form submitted.
+  defp rate_errors(item_f) do
+    if Phoenix.Component.used_input?(item_f[:rate]),
+      do: Enum.map(item_f[:rate].errors, &translate_error/1),
+      else: []
+  end
 
   defp vat_note(%{reverse_charge: true}),
     do: "Reverse charge — the customer accounts for the VAT."

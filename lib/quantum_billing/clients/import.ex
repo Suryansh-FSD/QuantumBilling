@@ -654,12 +654,21 @@ defmodule QuantumBilling.Clients.Import do
     |> String.replace(~r/[₹$€£,\s]/u, "")
   end
 
-  # "Net 30", "30 days" => "30"; "Due on receipt" => "0".
+  # "Net 30", "Net30", "Net-30", "30 days", "30days" => "30"; "Due on receipt" => "0".
+  # Any run of whitespace, including the non-breaking space spreadsheets export,
+  # counts as one space. A hyphen is accepted only straight after "Net", so
+  # "Net -15" and "-30" are still left for validation to refuse.
   defp terms(value) do
-    cond do
-      match = Regex.run(~r/\d+/, value) -> hd(match)
-      String.contains?(String.downcase(value), "receipt") -> "0"
-      true -> value
+    case value |> String.downcase() |> String.replace(~r/\s+/u, " ") do
+      receipt
+      when receipt in ["due on receipt", "on receipt", "due upon receipt", "upon receipt"] ->
+        "0"
+
+      text ->
+        case Regex.run(~r/\A(?:net(?:-| ?))?(\d+)(?: ?days?)?\z/, text, capture: :all_but_first) do
+          [days] -> days
+          _invalid -> value
+        end
     end
   end
 

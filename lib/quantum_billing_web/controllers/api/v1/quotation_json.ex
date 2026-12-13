@@ -20,7 +20,7 @@ defmodule QuantumBillingWeb.API.V1.QuotationJSON do
   alias QuantumBilling.Quotations
   alias QuantumBilling.Quotations.Quotation
 
-  @fields ~w(id number status quotation_date valid_until place_of_supply currency
+  @fields ~w(id number status revision quotation_date valid_until place_of_supply currency
              currency_exponent tax_regime reverse_charge tax_breakdown client amounts invoice_id remarks
              terms custom_fields created_at updated_at)a
 
@@ -59,6 +59,7 @@ defmodule QuantumBillingWeb.API.V1.QuotationJSON do
       id: quotation.id,
       number: quotation.number,
       status: Quotation.effective_status(quotation, today),
+      revision: quotation.revision,
       quotation_date: quotation.quotation_date,
       valid_until: quotation.valid_until,
       place_of_supply: quotation.place_of_supply,

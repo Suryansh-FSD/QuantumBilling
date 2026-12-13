@@ -19,6 +19,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
   alias QuantumBilling.InvoiceNotifier
   alias QuantumBilling.Invoices
   alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Payments
   alias QuantumBilling.Payments.QRCode
   alias QuantumBilling.Quotations
   alias QuantumBilling.Settings
@@ -48,6 +49,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
          |> assign(:page_title, invoice.invoice_number)
          |> assign(:active_nav, :invoices)
          |> assign(:invoice, invoice)
+         |> assign(:payable_amount, Payments.payable_amount(invoice))
          |> assign(
            :quotation,
            invoice.quotation_id && Quotations.get_quotation(invoice.quotation_id)
@@ -94,6 +96,10 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
 
       {:error, :gst_only} ->
         {:noreply, put_flash(socket, :error, Tax.gst_only_message(:e_invoice))}
+
+      # The action is hidden for these, but a page loaded earlier can still send it.
+      {:error, {:einvoice_ineligible, message}} ->
+        {:noreply, put_flash(socket, :error, message)}
 
       {:error, reason} ->
         {:noreply,
@@ -165,11 +171,11 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
 
   def handle_event("generate_payment_link", _params, socket) do
     case QuantumBilling.Payments.generate_payment_link(socket.assigns.invoice) do
-      {:ok, updated_invoice} ->
+      {:ok, _updated_invoice} ->
         {:noreply,
          socket
          |> put_flash(:info, "Razorpay / UPI Payment link generated successfully!")
-         |> assign(:invoice, updated_invoice)}
+         |> refresh_invoice()}
 
       {:error, :unsupported_currency} ->
         {:noreply,
@@ -267,6 +273,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
 
         socket
         |> assign(:invoice, invoice)
+        |> assign(:payable_amount, Payments.payable_amount(invoice))
         |> assign(:doc, doc)
         |> assign(:accent, accent)
         |> assign(:logo, logo)
@@ -339,6 +346,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                   Ack No: <strong class="text-base-content">{@invoice.ack_number}</strong>
                 </span>
               </div>
+
               <p class="font-mono text-xs text-emerald-400 break-all">
                 IRN: {@invoice.irn}
               </p>
@@ -354,7 +362,6 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
             </button>
           </div>
         </div>
-
         <%!-- A demo IRN looks exactly like a real one; this panel must not. --%>
         <div
           :if={Invoice.demo_irn?(@invoice)}
@@ -369,10 +376,12 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 </span>
                 <.portal_mode_badge id="irn-mode-badge" mode="demo" />
               </div>
+
               <p class="text-xs text-base-content/70">
                 Generated locally in demo mode. This invoice has not been reported to the
                 government; configure live IRP access to register it.
               </p>
+
               <p class="font-mono text-xs text-base-content/50 break-all">
                 Demo IRN: {@invoice.irn}
               </p>
@@ -397,8 +406,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
             <div class="space-y-1">
               <div class="flex flex-wrap items-center gap-2">
                 <span class="inline-flex items-center gap-1 rounded-md bg-cyan-600 px-2 py-0.5 text-xs font-bold text-white">
-                  <.icon name="hero-truck" class="size-3.5" />
-                  {if EWayBill.demo?(@e_way_bill),
+                  <.icon name="hero-truck" class="size-3.5" /> {if EWayBill.demo?(@e_way_bill),
                     do: "Demo E-Way Bill",
                     else: "E-Way Bill Generated"}
                 </span>
@@ -412,6 +420,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                   </strong>
                 </span>
               </div>
+
               <p class="font-mono text-xs text-cyan-400 break-all">
                 EWB No: {@e_way_bill.ewb_number}
               </p>
@@ -437,7 +446,35 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
         </div>
 
         <div
-          :if={@invoice.razorpay_payment_url && @invoice.status != "Cancelled"}
+          :if={
+            (@invoice.razorpay_payment_url || @invoice.razorpay_payment_link_id) &&
+              Payments.open_for_payment?(@invoice) && Payments.online_payable?(@invoice) &&
+              !Payments.current_payment_link?(@invoice, @payable_amount)
+          }
+          id="stale-payment-link"
+          class="rounded-xl border border-warning/30 bg-warning/5 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
+        >
+          <p>
+            The amount due is now {money(@payable_amount, @invoice.currency)}, so the Razorpay
+            link for the old amount is no longer offered. A new link replaces it, and the old
+            one is cancelled in Razorpay.
+          </p>
+          <button
+            id="replace-payment-link"
+            type="button"
+            phx-click="generate_payment_link"
+            phx-disable-with="Creating…"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-field bg-primary px-3 py-1.5 text-xs font-semibold text-primary-content transition hover:opacity-90 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <.icon name="hero-arrow-path" class="size-4" /> New link for the balance
+          </button>
+        </div>
+
+        <div
+          :if={
+            @invoice.razorpay_payment_url && @invoice.status != "Cancelled" &&
+              Payments.current_payment_link?(@invoice, @payable_amount)
+          }
           id="payment-link"
           class="rounded-xl border border-blue-500/30 bg-blue-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
@@ -446,10 +483,12 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
               <span class="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2 py-0.5 text-xs font-bold text-white">
                 <.icon name="hero-qr-code" class="size-3.5" /> UPI & Card Payment Active
               </span>
+
               <span :if={@invoice.status == "Paid"} class="badge badge-success text-xs">
                 Payment Received ({# {@invoice.razorpay_payment_id}})
               </span>
             </div>
+
             <p
               :if={QuantumBilling.Payments.safe_payment_url(@invoice.razorpay_payment_url)}
               class="text-xs text-base-content/70"
@@ -485,6 +524,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
         class="mb-3"
       >
         <h2 class="mb-3 text-sm font-semibold tracking-tight">Details</h2>
+
         <.custom_details
           id="invoice-custom-values"
           definitions={@custom_definitions}
@@ -509,9 +549,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
           />
         </div>
       </div>
-
       <.actions_drawer invoice={@invoice} e_way_bill={@e_way_bill} gst_tools={@gst_tools?} />
-
       <div
         :if={@show_qr_modal}
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
@@ -520,6 +558,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
           <div class="flex items-center justify-between border-b border-base-200 pb-3">
             <div>
               <h3 class="text-base font-bold">QR Codes & Payments</h3>
+
               <p class="text-xs text-base-content/60">
                 Invoice {@invoice.invoice_number} &bull; Total Due:
                 <strong class="text-emerald-600 dark:text-emerald-400">{money(
@@ -528,6 +567,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 )}</strong>
               </p>
             </div>
+
             <button
               type="button"
               phx-click="toggle_qr_modal"
@@ -541,10 +581,11 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
             <h4 class="text-xs font-bold uppercase tracking-wider text-base-content/70">
               Instant UPI Payment QR
             </h4>
+
             <.upi_qr
               invoice={@invoice}
               size_class="w-48 h-48"
-              caption={"Scan with GPay, PhonePe, Paytm, BHIM or any UPI app to pay #{money(@invoice.grand_total, @invoice.currency)}"}
+              caption={"Scan with GPay, PhonePe, Paytm, BHIM or any UPI app to pay #{money(@payable_amount, @invoice.currency)}"}
               caption_class="mt-2 text-xs text-center font-medium text-base-content/80"
             />
           </div>
@@ -559,9 +600,11 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
               </h4>
               <span class="badge badge-emerald text-2xs font-mono">IRN Verified</span>
             </div>
+
             <div class="w-36 h-36 mx-auto bg-white p-2 rounded-lg border border-emerald-500/20 shadow-sm">
               {raw(QRCode.generate_svg(@invoice.signed_qr_code))}
             </div>
+
             <div class="p-2 bg-base-100 rounded text-2xs font-mono break-all max-h-24 overflow-y-auto text-base-content/70 border border-base-200">
               {@invoice.signed_qr_code}
             </div>
@@ -578,12 +621,15 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
               </h4>
               <.portal_mode_badge mode="demo" compact />
             </div>
+
             <p class="text-2xs text-base-content/70">
               Simulated in demo mode. Government apps will not verify this code.
             </p>
+
             <div class="w-36 h-36 mx-auto bg-white p-2 rounded-lg border border-amber-500/30 shadow-sm">
               {raw(QRCode.generate_svg(@invoice.signed_qr_code))}
             </div>
+
             <div class="p-2 bg-base-100 rounded text-2xs font-mono break-all max-h-24 overflow-y-auto text-base-content/70 border border-base-200">
               {@invoice.signed_qr_code}
             </div>
@@ -606,6 +652,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
         <div class="w-full max-w-md rounded-2xl border border-base-300 bg-base-100 p-6 shadow-2xl space-y-4">
           <div class="flex items-center justify-between border-b border-base-200 pb-3">
             <h3 class="text-base font-bold">Generate Government E-Way Bill</h3>
+
             <button
               type="button"
               phx-click="toggle_ewb_modal"
@@ -614,6 +661,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
               <.icon name="hero-x-mark" class="size-5" />
             </button>
           </div>
+
           <%!-- No sample vehicle or distance prefilled: these go straight to the NIC portal. Transporter and mode come from saved defaults. --%>
           <form phx-submit="generate_ewb" class="space-y-3">
             <div>
@@ -628,6 +676,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 required
               />
             </div>
+
             <div>
               <label class="block text-xs font-semibold mb-1">Vehicle Number</label>
               <input
@@ -638,6 +687,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 required
               />
             </div>
+
             <div>
               <label class="block text-xs font-semibold mb-1">Transporter ID (GSTIN)</label>
               <input
@@ -648,6 +698,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 class="input input-bordered w-full text-xs uppercase"
               />
             </div>
+
             <div>
               <label class="block text-xs font-semibold mb-1">Mode of Transport</label>
               <select name="mode_of_transport" class="select select-bordered w-full text-xs">
@@ -660,6 +711,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 </option>
               </select>
             </div>
+
             <div class="flex justify-end gap-2 pt-3 border-t border-base-200">
               <button type="button" phx-click="toggle_ewb_modal" class="btn btn-sm btn-ghost">Cancel</button>
               <button type="submit" phx-disable-with="Generating…" class="btn btn-sm btn-primary">Generate EWB</button>
@@ -675,6 +727,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
         <div class="w-full max-w-md rounded-2xl border border-base-300 bg-base-100 p-6 shadow-2xl space-y-4">
           <div class="flex items-center justify-between border-b border-base-200 pb-3">
             <h3 class="text-base font-bold">Issue Credit / Debit Note</h3>
+
             <button
               type="button"
               phx-click="toggle_cn_modal"
@@ -683,6 +736,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
               <.icon name="hero-x-mark" class="size-5" />
             </button>
           </div>
+
           <p
             id="cn-allowance"
             class={[
@@ -702,18 +756,22 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
               )}</strong>
               can still be credited on this invoice.
             </span>
+
             <span :if={@cn_creditable == 0}>
               Fully credited. Only a debit note can be issued.
             </span>
           </p>
+
           <form id="credit-note-form" phx-submit="issue_credit_note" class="space-y-3">
             <div>
               <label class="block text-xs font-semibold mb-1">Note Type</label>
               <select name="note_type" class="select select-bordered w-full text-xs">
                 <option value="Credit" selected={@cn_creditable > 0}>Credit Note (CN)</option>
+
                 <option value="Debit" selected={@cn_creditable == 0}>Debit Note (DN)</option>
               </select>
             </div>
+
             <div>
               <label class="block text-xs font-semibold mb-1">Reason for Issue</label>
               <input
@@ -724,6 +782,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 required
               />
             </div>
+
             <div>
               <label class="block text-xs font-semibold mb-1">Grand Total Amount ({currency_symbol(
                 @invoice.currency
@@ -743,6 +802,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
                 required
               />
             </div>
+
             <.custom_inputs
               :if={@cn_definitions != []}
               form={@cn_form}
@@ -757,6 +817,7 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
         </div>
       </div>
     </Layouts.app>
+
     <script :type={Phoenix.LiveView.ColocatedHook} name=".CopyPaymentLink">
       export default {
         mounted() {
@@ -844,7 +905,6 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
       phx-click={hide_drawer()}
       aria-hidden="true"
     />
-
     <aside
       id="invoice-actions-drawer"
       class="fixed inset-y-0 right-0 z-50 hidden w-full max-w-sm flex-col border-l border-base-300 bg-base-100 shadow-2xl"
@@ -859,9 +919,11 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
           <p class="text-xs font-medium uppercase tracking-wide text-base-content/45">
             Invoice actions
           </p>
+
           <h2 id="invoice-actions-title" class="truncate text-base font-semibold tracking-tight">
             {@invoice.invoice_number}
           </h2>
+
           <div id="invoice-actions-status" class="mt-1.5">
             <.status_badge status={@invoice.status} />
           </div>
@@ -886,7 +948,9 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
           <h3 class={drawer_group_class()}>E-Invoice &amp; E-Way Bill</h3>
 
           <.drawer_item
-            :if={@invoice.status != "E-Invoice Generated"}
+            :if={
+              @invoice.status != "E-Invoice Generated" and QuantumBilling.EInvoice.eligible?(@invoice)
+            }
             id="drawer-generate-irn"
             icon="hero-bolt"
             label="1-Click Generate IRN"
@@ -1001,10 +1065,12 @@ defmodule QuantumBillingWeb.InvoiceShowLive do
     <span class="flex size-9 shrink-0 items-center justify-center rounded-field bg-base-200 text-base-content/70 transition-colors group-hover:bg-base-300 group-hover:text-base-content">
       <.icon name={@icon} class="size-4" />
     </span>
+
     <span class="min-w-0 flex-1">
       <span class="block truncate text-sm font-medium">{@label}</span>
       <span :if={@hint} class="block truncate text-xs text-base-content/50">{@hint}</span>
     </span>
+
     <.icon
       name={@trailing}
       class="size-4 shrink-0 text-base-content/30 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-base-content/60"
