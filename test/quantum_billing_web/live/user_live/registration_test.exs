@@ -1,10 +1,18 @@
 defmodule QuantumBillingWeb.UserLive.RegistrationTest do
-  use QuantumBillingWeb.ConnCase, async: true
+  use QuantumBillingWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest
   import QuantumBilling.AccountsFixtures
 
   alias QuantumBilling.Accounts
+  alias QuantumBilling.Mail
+  alias QuantumBilling.Mailer
+
+  defmodule FailingMailer do
+    use Swoosh.Adapter
+
+    def deliver(_email, _config), do: {:error, "Test relay unavailable"}
+  end
 
   describe "Registration page" do
     test "renders registration page", %{conn: conn} do
@@ -69,6 +77,27 @@ defmodule QuantumBillingWeb.UserLive.RegistrationTest do
         |> render_submit()
 
       assert result =~ "does not match password"
+    end
+
+    test "shows a generic email error and records the delivery failure", %{conn: conn} do
+      config = Application.fetch_env!(:quantum_billing, Mailer)
+      Application.put_env(:quantum_billing, Mailer, Keyword.put(config, :adapter, FailingMailer))
+      on_exit(fn -> Application.put_env(:quantum_billing, Mailer, config) end)
+
+      {:ok, view, _html} = live(conn, ~p"/users/register")
+      email = unique_user_email()
+
+      assert {:ok, login, _html} =
+               view
+               |> form("#registration_form", user: valid_registration_attributes(email: email))
+               |> render_submit()
+               |> follow_redirect(conn, ~p"/users/log-in")
+
+      assert has_element?(login, "#flash-error", "we couldn't send your confirmation email.")
+      refute has_element?(login, "#flash-error", "Test relay unavailable")
+
+      assert [%{status: "failed", last_error: "Test relay unavailable"}] =
+               Enum.filter(Mail.list_recent_deliveries(), &(&1.to_email == email))
     end
 
     test "inviting an address that already has an account sends no sign-up link" do
@@ -185,6 +214,53 @@ defmodule QuantumBillingWeb.UserLive.RegistrationTest do
 
       refute Accounts.get_user_by_email("somebody-else@email.com")
       assert Accounts.get_user_by_email("invited@email.com")
+    end
+
+    test "an invited account can sign in at once, with no confirmation email", %{conn: conn} do
+      _first = registered_user_fixture()
+      token = invitation_token_fixture("invited@email.com")
+
+      {:ok, lv, _html} = live(conn, ~p"/users/register?#{[token: token]}")
+
+      {:ok, login_lv, html} =
+        lv
+        |> form("#registration_form",
+          user: valid_registration_attributes(email: "invited@email.com")
+        )
+        |> render_submit()
+        |> follow_redirect(conn, ~p"/users/log-in")
+
+      assert html =~ "Sign in with invited@email.com"
+
+      assert has_element?(
+               login_lv,
+               ~s(#login_form_password input[name="user[email]"][value="invited@email.com"])
+             )
+
+      user = Accounts.get_user_by_email("invited@email.com")
+      assert user.confirmed_at
+
+      refute QuantumBilling.Repo.get_by(QuantumBilling.Accounts.UserToken,
+               user_id: user.id,
+               context: "confirm"
+             )
+
+      # The invitation is the only mail the address gets.
+      assert [%{subject: subject}] =
+               Enum.filter(
+                 QuantumBilling.Mail.list_recent_deliveries(100),
+                 &(&1.to_email == "invited@email.com")
+               )
+
+      assert subject =~ "invited"
+
+      conn =
+        post(build_conn(), ~p"/users/log-in", %{
+          "user" => %{"email" => "invited@email.com", "password" => valid_user_password()}
+        })
+
+      assert get_session(conn, :user_token)
+      refute Phoenix.Flash.get(conn.assigns.flash, :error)
     end
 
     test "still creates the account when the relay is half-configured", %{conn: conn} do

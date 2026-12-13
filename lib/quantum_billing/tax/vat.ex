@@ -15,7 +15,8 @@ defmodule QuantumBilling.Tax.VAT do
 
   @doc """
   The totals for `items`. `ctx` takes `:reverse_charge`, `:prices_include_tax`
-  and `:round_to_whole_units`, all false when absent.
+  and `:round_to_whole_units`, all false when absent, and `:currency`, whose
+  whole unit the total rounds to (INR when absent).
   """
   def totals(items, ctx \\ %{}) do
     items = Enum.reject(items, &is_nil/1)
@@ -43,7 +44,7 @@ defmodule QuantumBilling.Tax.VAT do
 
     {grand_total, round_off} =
       if Map.get(ctx, :round_to_whole_units) == true,
-        do: Money.round_to_rupee(taxable_value + vat),
+        do: Money.round_to_whole(taxable_value + vat, Map.get(ctx, :currency)),
         else: {taxable_value + vat, 0}
 
     %{
@@ -60,6 +61,18 @@ defmodule QuantumBilling.Tax.VAT do
       round_off: round_off,
       grand_total: grand_total
     }
+  end
+
+  @doc """
+  One line's `{taxable, vat}`, for documents that print the VAT per line
+  (a Saudi standard tax invoice). `ctx` is as for `totals/2`.
+
+  The invoice's own VAT is still worked out per rate in `totals/2`, so these
+  can differ from it by a rounding unit when several lines share a rate.
+  """
+  def line_split(item, ctx \\ %{}) do
+    rate_bp = if Map.get(ctx, :reverse_charge) == true, do: 0, else: Tax.effective_bp(item)
+    split(InvoiceItem.amount(item), rate_bp, Map.get(ctx, :prices_include_tax) == true)
   end
 
   defp group_key(_item, true), do: {"Reverse charge", "reverse_charge", 0}

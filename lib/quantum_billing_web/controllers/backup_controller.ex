@@ -7,7 +7,7 @@ defmodule QuantumBillingWeb.BackupController do
   alias QuantumBilling.Backup
 
   def download(conn, _params) do
-    filename = "quantumbilling-backup-#{Date.utc_today()}.json"
+    filename = "quantumbilling-backup-#{QuantumBilling.Compliance.local_date()}.json"
 
     QuantumBilling.Audit.log_event(:backup_downloaded, "Backup", nil,
       label: filename,

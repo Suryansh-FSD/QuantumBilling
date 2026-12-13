@@ -31,12 +31,20 @@ config :quantum_billing, :tenant_migration_lock, false
 # Calendar requests go to a stub instead of Google or a CalDAV server.
 config :quantum_billing, :calendar_req_options, plug: {Req.Test, QuantumBilling.Calendars}
 
+# Live IRP requests go to a stub instead of the NIC portal.
+config :quantum_billing, :irp_req_options, plug: {Req.Test, QuantumBilling.EInvoice.IRPClient}
+
 # GitHub requests go to a stub, and nothing is cached between tests.
 config :quantum_billing, :github_req_options, plug: {Req.Test, QuantumBilling.GitHub}
 config :quantum_billing, :github_cache, false
 
 # In memory, so async tests sharing a key don't block; Postgres is tested separately.
 config :quantum_billing, :rate_limiter, QuantumBilling.RateLimiter.ETS
+
+# Test requests all come from 127.0.0.1 and the ETS buckets are never reset, so
+# the real limit of 30 a minute would be shared by every test that opens a
+# public document. PublicDocumentRateLimitTest fills the bucket to this value.
+config :quantum_billing, :public_document_rate_limit, 1_000
 
 # Outbound URLs are resolved by a fake, so tests never depend on real DNS.
 config :quantum_billing, :url_guard_resolver, QuantumBilling.FakeDNS

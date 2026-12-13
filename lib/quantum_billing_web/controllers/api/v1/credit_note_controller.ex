@@ -7,11 +7,14 @@ defmodule QuantumBillingWeb.API.V1.CreditNoteController do
   use QuantumBillingWeb, :controller
 
   alias QuantumBilling.{CreditNotes, Invoices}
+  alias QuantumBilling.ApiKeys.ApiKey
   alias QuantumBillingWeb.API.{ActionParams, Error, Idempotency, Pagination}
   alias QuantumBillingWeb.API.V1.CreditNoteJSON
+  alias QuantumBillingWeb.CreditNoteDocument
+  alias QuantumBillingWeb.InvoiceDoc.PDF
   alias QuantumBillingWeb.Plugs.RequireScope
 
-  plug RequireScope, "credit_notes:read" when action in [:index, :show]
+  plug RequireScope, "credit_notes:read" when action in [:index, :show, :download]
   plug RequireScope, "credit_notes:write" when action in [:create]
 
   def index(conn, params) do
@@ -39,10 +42,29 @@ defmodule QuantumBillingWeb.API.V1.CreditNoteController do
     end
   end
 
+  def download(conn, %{"id" => id}) do
+    address? = ApiKey.has_scope?(conn.assigns.api_key, "clients:read")
+
+    with %{} = note <- CreditNotes.get_listed_credit_note(id),
+         {:ok, pdf} <-
+           note |> CreditNoteDocument.html(recipient_address?: address?) |> PDF.render() do
+      send_download(conn, {:binary, pdf},
+        filename: "#{String.downcase(note.note_type)}-note-#{note.note_number}.pdf",
+        content_type: "application/pdf"
+      )
+    else
+      nil ->
+        Error.send(conn, 404, :not_found, "No such credit note.")
+
+      {:error, _reason} ->
+        Error.send(conn, 503, :pdf_unavailable, "The note PDF is unavailable right now.")
+    end
+  end
+
   def create(conn, %{"invoice_id" => invoice_id}) do
     Idempotency.run(conn, fn ->
       with {:invoice, %{} = invoice} <- {:invoice, Invoices.get_invoice(invoice_id)},
-           {:ok, attrs} <- ActionParams.credit_note(conn.body_params),
+           {:ok, attrs} <- ActionParams.credit_note(conn.body_params, invoice.currency),
            {:ok, note} <- CreditNotes.create_credit_note_for_invoice(invoice, attrs) do
         {201, CreditNoteJSON.show(%{note: CreditNotes.get_listed_credit_note(note.id)})}
       else

@@ -19,6 +19,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
   import QuantumBillingWeb.SettingsComponents, only: [toggle: 1]
 
   alias QuantumBilling.Clients
+  alias QuantumBilling.Compliance
   alias QuantumBilling.CustomFields
   alias QuantumBilling.EWayBills.EWayBillForm
   alias QuantumBilling.GST
@@ -31,6 +32,8 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
   alias QuantumBilling.TaxRates
   alias QuantumBilling.Templates
   alias QuantumBillingWeb.DocumentForm
+  alias QuantumBillingWeb.Format
+  alias QuantumBillingWeb.HsnSuggestions
 
   # Serves both new and edit.
   def mount(params, _session, socket) do
@@ -43,6 +46,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
       |> assign(:custom_definitions, CustomFields.active_definitions("invoice"))
       |> assign(:item_definitions, CustomFields.active_definitions("invoice_item"))
       |> assign(:from_quotation, nil)
+      |> assign(:pending_quotation_save, nil)
       |> DocumentForm.init_client_picker()
       # Read-only: opening the form must not create a design.
       |> assign(:template_options, template_options())
@@ -60,7 +64,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
   end
 
   defp mount_new(organization, socket, overrides \\ %{}) do
-    today = Date.utc_today()
+    today = Compliance.local_date()
 
     params =
       Map.merge(
@@ -129,6 +133,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
     socket
     |> assign(:vat?, vat?)
     |> assign(:tax_rates, if(vat?, do: TaxRates.list_rates(archived: :include), else: []))
+    |> HsnSuggestions.init(vat?)
   end
 
   # The company goes in as trusted, so the live preview splits the tax correctly;
@@ -198,22 +203,53 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
 
     params = params |> DocumentForm.pan_from_gstin() |> apply_payment_term()
 
-    %{invoice: invoice, organization: organization} = socket.assigns
-
-    changeset =
-      invoice
-      |> Invoices.change_invoice(params, preview_trusted(organization, invoice))
-      |> Map.put(:action, :validate)
-
-    {:noreply, assign_form(socket, changeset)}
+    {:noreply,
+     socket
+     |> preview(params)
+     |> HsnSuggestions.on_change(
+       "invoice",
+       Map.put(params, "hsn_lookup", event["hsn_lookup"]),
+       event["_target"]
+     )}
   end
+
+  # HSN/SAC suggestions on the item rows (GST only).
+  def handle_event("pick_hsn", %{"index" => index, "code" => code, "rate" => rate}, socket) do
+    params = HsnSuggestions.pick_params(socket.assigns.form.params, index, code, rate)
+
+    {:noreply, socket |> preview(params) |> HsnSuggestions.picked(index, code, rate)}
+  end
+
+  def handle_event("hsn_lookup_open", %{"index" => index}, socket),
+    do: {:noreply, HsnSuggestions.open_lookup(socket, index)}
+
+  def handle_event("close_hsn", _params, socket),
+    do: {:noreply, HsnSuggestions.close_all(socket)}
 
   # Save Draft and Preview are the same write.
   def handle_event("save", %{"invoice" => params}, socket) do
     {params, _socket} = DocumentForm.apply_client_choice(params, socket)
     params = params |> DocumentForm.pan_from_gstin() |> apply_payment_term()
 
-    case save_invoice(socket.assigns.invoice, params, socket) do
+    persist_invoice(params, nil, socket)
+  end
+
+  def handle_event("confirm_quotation_total", _params, socket) do
+    case socket.assigns.pending_quotation_save do
+      %{params: params, totals: %{proposed: confirmed}} ->
+        persist_invoice(params, confirmed, socket)
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("cancel_quotation_confirmation", _params, socket) do
+    {:noreply, assign(socket, :pending_quotation_save, nil)}
+  end
+
+  defp persist_invoice(params, confirmation, socket) do
+    case save_invoice(socket.assigns.invoice, params, socket, confirmation) do
       {:ok, invoice} ->
         {:noreply,
          socket
@@ -226,6 +262,9 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
          |> put_flash(:error, "Please fix the highlighted fields.")
          |> assign_form(changeset)}
 
+      {:error, {:quotation_total_changed, totals}} ->
+        {:noreply, assign(socket, :pending_quotation_save, %{params: params, totals: totals})}
+
       {:error, :quotation_not_convertible} ->
         quotation = socket.assigns.from_quotation
 
@@ -237,17 +276,24 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
   end
 
   # The quotation comes from the assigns, never from the submitted params.
-  defp save_invoice(%Invoice{id: nil}, params, socket) do
+  defp save_invoice(%Invoice{id: nil}, params, socket, confirmation) do
     opts =
       case socket.assigns.from_quotation do
-        %Quotation{id: id} -> [quotation_id: id, user_id: socket.assigns.current_scope.user.id]
-        nil -> []
+        %Quotation{id: id} ->
+          [
+            quotation_id: id,
+            user_id: socket.assigns.current_scope.user.id,
+            confirmed_quotation_total: confirmation
+          ]
+
+        nil ->
+          []
       end
 
     Invoices.create_invoice(params, opts)
   end
 
-  defp save_invoice(%Invoice{} = invoice, params, _socket),
+  defp save_invoice(%Invoice{} = invoice, params, _socket, _confirmation),
     do: Invoices.update_invoice(invoice, params)
 
   defp saved_message(%Invoice{id: nil}, invoice),
@@ -255,12 +301,32 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
 
   defp saved_message(_existing, invoice), do: "Invoice #{invoice.invoice_number} updated."
 
+  def handle_info({:clear_hsn_notice, index}, socket),
+    do: {:noreply, HsnSuggestions.clear_notice(socket, index)}
+
+  # The form as typed, validated for the live summary; nothing is saved.
+  defp preview(socket, params) do
+    %{invoice: invoice, organization: organization} = socket.assigns
+
+    changeset =
+      invoice
+      |> Invoices.change_invoice(params, preview_trusted(organization, invoice))
+      |> Map.put(:action, :validate)
+
+    assign_form(socket, changeset)
+  end
+
   defp assign_form(socket, %Ecto.Changeset{} = changeset) do
     invoice = Ecto.Changeset.apply_changes(changeset)
 
     socket
     |> assign(:form, to_form(changeset, as: "invoice"))
     |> assign(:summary, invoice)
+    |> assign(:pending_quotation_save, nil)
+    |> assign(
+      :quotation_total_change,
+      Quotations.conversion_total_change(socket.assigns.from_quotation, invoice)
+    )
     |> assign(:intra_state?, Invoice.intra_state?(changeset))
   end
 
@@ -278,7 +344,20 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
     Enum.find(Invoice.payment_terms(), "Net 30 Days", &(&1 == "Net #{days} Days"))
   end
 
+  defp quotation_totals(%{totals: totals}, _preview), do: totals
+  defp quotation_totals(nil, preview), do: preview
+
+  defp format_conversion_total({total, currency}),
+    do: Format.money(total, currency, decimals: 2, space: true)
+
   def render(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :conversion_totals,
+        quotation_totals(assigns.pending_quotation_save, assigns.quotation_total_change)
+      )
+
     ~H"""
     <Layouts.app
       flash={@flash}
@@ -318,7 +397,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
       <div
         :if={@from_quotation}
         id="from-quotation-banner"
-        class="mb-3 flex flex-wrap items-center gap-2 rounded-box border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-xs"
+        class="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-3.5 py-2.5 text-xs"
       >
         <.icon name="hero-clipboard-document-list" class="size-4 text-primary" />
         <span>
@@ -331,6 +410,53 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
           </.link>
           — saving links this invoice to it.
         </span>
+      </div>
+
+      <div
+        :if={@conversion_totals}
+        id="quotation-total-change"
+        class="mb-3 flex gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 transition-colors dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
+      >
+        <.icon
+          name="hero-exclamation-triangle"
+          class="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400"
+        />
+        <div class="min-w-0 flex-1">
+          <div aria-live="polite">
+            <p class="font-semibold">The invoice total differs from the accepted quotation.</p>
+            <p class="mt-1">
+              Accepted quotation:
+              <strong>{format_conversion_total(@conversion_totals.accepted)}</strong>
+              <span class="mx-1" aria-hidden="true">·</span>
+              Invoice total: <strong>{format_conversion_total(@conversion_totals.proposed)}</strong>
+            </p>
+            <p class="mt-1 text-amber-700 dark:text-amber-300">
+              Edits to the lines and the current tax settings, such as rounding, can both change it.
+            </p>
+            <p :if={@pending_quotation_save} class="mt-1 font-medium">
+              Confirm the new total to finish saving.
+            </p>
+          </div>
+          <div :if={@pending_quotation_save} class="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              id="cancel-quotation-total"
+              phx-click="cancel_quotation_confirmation"
+              class={secondary_button_class()}
+            >
+              Keep editing
+            </button>
+            <button
+              type="button"
+              id="confirm-quotation-total"
+              phx-click="confirm_quotation_total"
+              phx-disable-with="Saving…"
+              class={action_button_class()}
+            >
+              Save with changed total
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -405,11 +531,17 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
               /> <.field field={f[:due_date]} label="Due Date" type="date" />
             </div>
 
-            <div :if={@vat?} id="invoice-reverse-charge" class="mt-3">
+            <div id="invoice-reverse-charge" class="mt-3">
               <.toggle
                 field={f[:reverse_charge]}
                 label="Reverse charge"
-                hint="The customer accounts for the VAT, so none is charged on this invoice."
+                hint={
+                  if @vat?,
+                    do: "The customer accounts for the VAT, so none is charged on this invoice.",
+                    else:
+                      "The buyer pays the GST to the government (Section 9(3) / IGST 5(3)). " <>
+                        "The tax is printed but not charged. Needs the buyer's GSTIN."
+                }
               />
             </div>
 
@@ -435,6 +567,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
           <.items_section
             form={f}
             vat?={@vat?}
+            hsn={@hsn}
             tax_rates={@tax_rates}
             currency={@currency}
             summary={@summary}

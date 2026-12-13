@@ -12,6 +12,7 @@ defmodule QuantumBilling.Invoices do
   alias Ecto.Multi
   alias QuantumBilling.Audit
   alias QuantumBilling.Clients.Client
+  alias QuantumBilling.Compliance
   alias QuantumBilling.CreditNotes.CreditNote
   alias QuantumBilling.CustomFields
   alias QuantumBilling.Events
@@ -88,22 +89,20 @@ defmodule QuantumBilling.Invoices do
   @doc """
   Invoices that can still get an e-way bill, newest first.
 
-  Excludes cancelled invoices and those with a live bill. A cancelled bill
-  does not exclude its invoice (Rule 138(9)).
+  Excludes cancelled invoices and those with a live bill
+  (`EWayBills.live/1`). A cancelled bill (Rule 138(9)) or an expired one does
+  not exclude its invoice.
   """
   def awaiting_e_way_bill(limit \\ 50) do
+    live_bills =
+      QuantumBilling.EWayBills.EWayBill.kept()
+      |> QuantumBilling.EWayBills.live()
+      |> where([b], b.invoice_id == parent_as(:invoice).id)
+      |> select(1)
+
     Invoice.kept()
     |> where([i], i.status != "Cancelled")
-    |> where(
-      [i],
-      not exists(
-        from b in QuantumBilling.EWayBills.EWayBill,
-          where:
-            b.invoice_id == parent_as(:invoice).id and b.status != "Cancelled" and
-              is_nil(b.deleted_at),
-          select: 1
-      )
-    )
+    |> where([i], not exists(live_bills))
     |> from(as: :invoice)
     |> order_by([i], desc: i.invoice_date, desc: i.id)
     |> limit(^limit)
@@ -190,8 +189,19 @@ defmodule QuantumBilling.Invoices do
   def outstanding_by_client(client_ids \\ nil) do
     invoices =
       from i in Invoice.kept(),
-        where: not is_nil(i.client_id) and i.status not in ["Paid", "Cancelled"],
-        select: %{client_id: i.client_id, amount: i.grand_total}
+        where: not is_nil(i.client_id) and i.status != "Cancelled",
+        select: %{
+          client_id: i.client_id,
+          amount:
+            fragment(
+              "CASE WHEN ? = 'Paid' THEN ? - COALESCE(?, ?) ELSE ? END",
+              i.status,
+              i.grand_total,
+              i.settled_amount,
+              i.grand_total,
+              i.grand_total
+            )
+        }
 
     notes =
       from n in CreditNote,
@@ -227,7 +237,7 @@ defmodule QuantumBilling.Invoices do
   end
 
   @doc "Totals for the invoices dated within `month`."
-  def month_totals(date \\ Date.utc_today()) do
+  def month_totals(date \\ Compliance.local_date()) do
     from = Date.beginning_of_month(date)
     to = Date.end_of_month(date)
 
@@ -270,7 +280,7 @@ defmodule QuantumBilling.Invoices do
 
   Months without invoices are included as zeros.
   """
-  def monthly_tax_split(count \\ 6, today \\ Date.utc_today()) do
+  def monthly_tax_split(count \\ 6, today \\ Compliance.local_date()) do
     first = today |> Date.beginning_of_month() |> shift_months(-(count - 1))
     last = Date.end_of_month(today)
 
@@ -506,6 +516,9 @@ defmodule QuantumBilling.Invoices do
   With `quotation_id:` the invoice is the conversion of that quotation: the
   quotation row is locked, must be Accepted and not yet converted, and the
   invoice is linked to it. Otherwise `{:error, :quotation_not_convertible}`.
+  A change to the accepted total or currency returns
+  `{:error, {:quotation_total_changed, totals}}` unless `:confirmed_quotation_total`
+  matches the recalculated `{amount, currency}`.
   `user_id:` is recorded on the conversion's audit row.
   """
   def create_invoice(attrs, opts \\ []) do
@@ -527,7 +540,7 @@ defmodule QuantumBilling.Invoices do
     |> Multi.run(:quotation, fn repo, _changes ->
       lock_convertible_quotation(repo, quotation_id)
     end)
-    |> Multi.insert(:invoice, fn %{organization: locked, quotation: quotation} ->
+    |> Multi.run(:invoice, fn repo, %{organization: locked, quotation: quotation} ->
       trusted =
         %{}
         |> with_number(locked)
@@ -535,9 +548,15 @@ defmodule QuantumBilling.Invoices do
         |> with_layout_snapshot(template, organization)
         |> Map.put(:default_currency, Organization.currency_code(locked))
         |> Map.merge(Organization.invoice_tax_snapshot(locked))
+        |> Map.merge(Organization.zatca_snapshot(locked))
+        |> Map.put(:payee_snapshot, Organization.payee_snapshot(locked))
         |> with_quotation(quotation)
 
-      Invoice.changeset(%Invoice{}, attrs, trusted)
+      changeset = Invoice.changeset(%Invoice{}, attrs, trusted)
+
+      with :ok <- confirm_quotation_total(changeset, quotation, opts) do
+        repo.insert(changeset)
+      end
     end)
     |> Multi.run(:advance_number, fn repo, %{organization: organization} ->
       # Without a settings row every invoice would get number 1.
@@ -565,8 +584,9 @@ defmodule QuantumBilling.Invoices do
           invoice_id: invoice.id,
           invoice_number: invoice.invoice_number,
           client_name: invoice.client_name,
-          # Whole rupees, as integrations have always received it.
-          grand_total: div(invoice.grand_total || 0, 100),
+          # Whole units (rupees, dinars), as integrations have always received it.
+          grand_total:
+            div(invoice.grand_total || 0, QuantumBilling.Currency.unit(invoice.currency)),
           invoice_date: to_string(invoice.invoice_date)
         })
 
@@ -591,6 +611,24 @@ defmodule QuantumBilling.Invoices do
         {:error, reason}
     end
   end
+
+  defp confirm_quotation_total(%Ecto.Changeset{valid?: true} = changeset, quotation, opts)
+       when not is_nil(quotation) do
+    confirmation = Keyword.get(opts, :confirmed_quotation_total)
+
+    case QuantumBilling.Quotations.conversion_total_change(
+           quotation,
+           Ecto.Changeset.apply_changes(changeset)
+         ) do
+      %{proposed: proposed} = totals when proposed != confirmation ->
+        {:error, {:quotation_total_changed, totals}}
+
+      _matching_or_confirmed ->
+        :ok
+    end
+  end
+
+  defp confirm_quotation_total(_changeset, _quotation, _opts), do: :ok
 
   defp lock_convertible_quotation(_repo, nil), do: {:ok, nil}
 
@@ -630,7 +668,7 @@ defmodule QuantumBilling.Invoices do
   @doc """
   Updates an invoice in place.
 
-  The number and company block never change. The layout snapshot is refreshed
+  The number, company block and payee details never change. The layout snapshot is refreshed
   only while the invoice is a draft.
   """
   def update_invoice(%Invoice{} = invoice, attrs) do
@@ -685,17 +723,40 @@ defmodule QuantumBilling.Invoices do
   @doc """
   Queues IRP registration for an invoice.
 
-  Returns `{:ok, :queued}`, `{:ok, :already_registered}` or `{:error, reason}`,
-  `:gst_only` for a VAT business or invoice. The status becomes
-  "Pending E-Invoice" until the job finishes.
+  Returns `{:ok, :queued}`, `{:ok, :already_registered}` or `{:error, reason}`:
+  `:gst_only` for a VAT business or invoice, and `{:einvoice_ineligible, message}`
+  for a buyer without a GSTIN or, in live IRP mode, an invoice that
+  `EInvoice.registration_gstin/2` refuses. The status becomes "Pending E-Invoice" until the
+  job finishes.
   """
   def queue_einvoice(%Invoice{irn: irn}) when is_binary(irn) and irn != "" do
     {:ok, :already_registered}
   end
 
   def queue_einvoice(%Invoice{} = invoice) do
-    with :ok <- QuantumBilling.Tax.ensure_gst(invoice) do
+    with :ok <- QuantumBilling.Tax.ensure_gst(invoice),
+         true <- QuantumBilling.EInvoice.eligible?(invoice),
+         :ok <- ensure_registration_gstin(invoice) do
       enqueue_einvoice(invoice)
+    else
+      false ->
+        {:error, {:einvoice_ineligible, QuantumBilling.EInvoice.not_applicable_message(invoice)}}
+
+      error ->
+        error
+    end
+  end
+
+  # Checked here as well as in the client so the user sees why at once; a
+  # failure inside the job only shows as "E-Invoice Failed".
+  defp ensure_registration_gstin(invoice) do
+    if QuantumBilling.EInvoice.IRPClient.live?() do
+      case QuantumBilling.EInvoice.registration_gstin(invoice, Settings.get_organization()) do
+        {:ok, _gstin} -> :ok
+        {:error, message} -> {:error, {:einvoice_ineligible, message}}
+      end
+    else
+      :ok
     end
   end
 
@@ -812,7 +873,9 @@ defmodule QuantumBilling.Invoices do
 
   Refused with `:already_cancelled`, `:paid` (needs a credit note), `:credited`
   (its credit notes already reverse it),
-  `:irn_registered` or `:live_e_way_bill`. `opts` carries audit fields.
+  `:irn_registered` or `:live_e_way_bill`. An expired or cancelled e-way
+  bill does not block it (`EWayBills.live_bill_for_invoice/1`). `opts` carries
+  audit fields.
 
   A Razorpay payment link is cancelled in the background
   (`QuantumBilling.Workers.PaymentLinkCancelWorker`), so an outage there does
@@ -874,30 +937,6 @@ defmodule QuantumBilling.Invoices do
     reason_code_str = String.trim(reason_code)
 
     cond do
-      invoice.status == "Cancelled" ->
-        {:error, :already_cancelled}
-
-      invoice.status == "Paid" ->
-        {:error, :paid}
-
-      invoice.status == "Credited" ->
-        {:error, :credited}
-
-      invoice.status == "Pending E-Invoice" ->
-        {:error, :pending_einvoice}
-
-      not is_binary(invoice.irn) or invoice.irn == "" ->
-        {:error, :no_irn}
-
-      has_active_credit_notes?(invoice.id) ->
-        {:error, :has_notes}
-
-      QuantumBilling.EWayBills.live_bill_for_invoice(invoice.id) ->
-        {:error, :live_e_way_bill}
-
-      not Invoice.within_24_hour_irn_window?(invoice) ->
-        {:error, :statutory_window_expired}
-
       reason_code_str not in Invoice.irn_cancellation_reason_codes() ->
         {:error, :invalid_cancellation_reason}
 
@@ -908,37 +947,93 @@ defmodule QuantumBilling.Invoices do
         {:error, :cancellation_remarks_too_long}
 
       true ->
-        mode = invoice.irn_mode || if(Invoice.demo_irn?(invoice), do: "demo", else: "live")
+        tx_result =
+          Repo.transaction(fn ->
+            case Repo.one(from(i in Invoice, where: i.id == ^invoice.id, lock: "FOR UPDATE")) do
+              nil ->
+                Repo.rollback(:not_found)
 
-        client_opts =
-          opts
-          |> Keyword.put(:mode, mode)
-          |> Keyword.put_new(:gstin, invoice.company_gstin)
+              locked ->
+                with :ok <- check_irn_cancellable(locked),
+                     {:ok, irp_res} <-
+                       call_irp_cancel(locked, reason_code_str, trimmed_remarks, opts),
+                     {:ok, updated} <-
+                       persist_irn_cancellation(
+                         locked,
+                         reason_code_str,
+                         trimmed_remarks,
+                         irp_res.cancel_date
+                       ),
+                     {:ok, _job} <- queue_payment_link_cancel(updated) do
+                  {updated, irp_res.cancel_date}
+                else
+                  {:error, reason} -> Repo.rollback(reason)
+                end
+            end
+          end)
 
-        with {:ok, irp_res} <- QuantumBilling.EInvoice.IRPClient.cancel_irn(invoice.irn, reason_code_str, trimmed_remarks, client_opts),
-             {:ok, cancelled} <- mark_e_invoice_cancelled(invoice, reason_code_str, trimmed_remarks, irp_res.cancel_date) do
-          user_id = Keyword.get(opts, :user_id)
+        case tx_result do
+          {:ok, {cancelled, cancel_date}} ->
+            user_id = Keyword.get(opts, :user_id)
 
-          QuantumBilling.Audit.log_event(
-            :invoice_irn_cancelled,
-            "Invoice",
-            cancelled.id,
-            Keyword.put(opts, :details, %{
-              "irn" => cancelled.irn,
-              "reason_code" => reason_code_str,
-              "remarks" => trimmed_remarks,
-              "cancel_date" => irp_res.cancel_date,
-              "number" => cancelled.invoice_number,
-              "user_id" => user_id
-            })
-          )
+            QuantumBilling.Audit.log_event(
+              :invoice_irn_cancelled,
+              "Invoice",
+              cancelled.id,
+              Keyword.put(opts, :details, %{
+                "irn" => cancelled.irn,
+                "reason_code" => reason_code_str,
+                "remarks" => trimmed_remarks,
+                "cancel_date" => cancel_date,
+                "number" => cancelled.invoice_number,
+                "user_id" => user_id
+              })
+            )
 
-          broadcast_change(cancelled, :invoice_changed)
-          Webhooks.publish("invoice.irn_cancelled", cancelled.id)
-          Webhooks.publish("invoice.cancelled", cancelled.id)
-          {:ok, cancelled}
+            broadcast_change(cancelled, :invoice_changed)
+            Webhooks.publish("invoice.irn_cancelled", cancelled.id)
+            Webhooks.publish("invoice.cancelled", cancelled.id)
+            {:ok, cancelled}
+
+          {:error, reason} ->
+            {:error, reason}
         end
     end
+  end
+
+  defp check_irn_cancellable(%Invoice{} = invoice) do
+    cond do
+      invoice.status == "Cancelled" -> {:error, :already_cancelled}
+      invoice.status == "Paid" -> {:error, :paid}
+      invoice.status == "Credited" -> {:error, :credited}
+      invoice.status == "Pending E-Invoice" -> {:error, :pending_einvoice}
+      not is_binary(invoice.irn) or invoice.irn == "" -> {:error, :no_irn}
+      has_active_credit_notes?(invoice.id) -> {:error, :has_notes}
+      QuantumBilling.EWayBills.live_bill_for_invoice(invoice.id) -> {:error, :live_e_way_bill}
+      not Invoice.within_24_hour_irn_window?(invoice) -> {:error, :statutory_window_expired}
+      true -> :ok
+    end
+  end
+
+  defp call_irp_cancel(%Invoice{} = invoice, reason_code, remarks, opts) do
+    mode = invoice.irn_mode || if(Invoice.demo_irn?(invoice), do: "demo", else: "live")
+
+    client_opts =
+      opts
+      |> Keyword.put(:mode, mode)
+      |> Keyword.put_new(:gstin, invoice.company_gstin)
+
+    QuantumBilling.EInvoice.IRPClient.cancel_irn(invoice.irn, reason_code, remarks, client_opts)
+  end
+
+  defp persist_irn_cancellation(%Invoice{} = locked_invoice, reason_code, remarks, cancel_date) do
+    Ecto.Changeset.change(locked_invoice, %{
+      status: "Cancelled",
+      irn_cancelled_at: cancel_date || DateTime.utc_now() |> DateTime.truncate(:second),
+      irn_cancellation_reason: reason_code,
+      irn_cancellation_remarks: remarks
+    })
+    |> Repo.update()
   end
 
   defp has_active_credit_notes?(invoice_id) do
@@ -948,44 +1043,26 @@ defmodule QuantumBilling.Invoices do
     |> Repo.exists?()
   end
 
-  defp mark_e_invoice_cancelled(%Invoice{id: id} = _invoice, reason_code, remarks, cancel_date) do
+  # Locked and re-read, as Payments.reconcile_payment/3 does, so a payment that
+  # lands at the same moment cannot be overwritten by the cancel, or the reverse.
+  defp mark_cancelled(%Invoice{id: id}) do
     Repo.transaction(fn ->
-      case Repo.one(from(i in Invoice, where: i.id == ^id, lock: "FOR UPDATE")) do
-        nil ->
-          Repo.rollback(:not_found)
-
-        locked_invoice ->
-          changeset =
-            Ecto.Changeset.change(locked_invoice, %{
-              status: "Cancelled",
-              irn_cancelled_at: cancel_date || DateTime.utc_now() |> DateTime.truncate(:second),
-              irn_cancellation_reason: reason_code,
-              irn_cancellation_remarks: remarks
-            })
-
-          case Repo.update(changeset) do
-            {:ok, updated} ->
-              queue_payment_link_cancel(updated)
-              updated
-
-            {:error, cs} ->
-              Repo.rollback(cs)
-          end
+      case Repo.one(from(i in Invoice.kept(), where: i.id == ^id, lock: "FOR UPDATE")) do
+        %{status: "Paid"} -> Repo.rollback(:paid)
+        %{status: "Credited"} -> Repo.rollback(:credited)
+        %{status: "Cancelled"} -> Repo.rollback(:already_cancelled)
+        nil -> Repo.rollback(:not_found)
+        invoice -> cancel_unless_billed(invoice)
       end
     end)
   end
 
-  # Locked and re-read, as Payments.reconcile_payment/3 does, so a payment that
-  # lands at the same moment cannot be overwritten by the cancel, or the reverse.
-  defp mark_cancelled(%Invoice{id: id} = invoice) do
-    Repo.transaction(fn ->
-      case Repo.one(from(i in Invoice, where: i.id == ^id, lock: "FOR UPDATE", select: i.status)) do
-        "Paid" -> Repo.rollback(:paid)
-        "Credited" -> Repo.rollback(:credited)
-        "Cancelled" -> Repo.rollback(:already_cancelled)
-        _open -> cancel_and_queue_link(invoice)
-      end
-    end)
+  # Checked again under the invoice lock, which issuing an e-way bill takes
+  # too: a bill raised after `cancel_invoice/3`'s first check still blocks it.
+  defp cancel_unless_billed(invoice) do
+    if QuantumBilling.EWayBills.live_bill_for_invoice(invoice.id),
+      do: Repo.rollback(:live_e_way_bill),
+      else: cancel_and_queue_link(invoice)
   end
 
   defp cancel_and_queue_link(invoice) do
@@ -1047,8 +1124,8 @@ defmodule QuantumBilling.Invoices do
       details: %{
         invoice_number: invoice.invoice_number,
         client_name: invoice.client_name,
-        # Whole rupees, as older entries in the log hold.
-        grand_total: div(invoice.grand_total || 0, 100)
+        # Whole units, as older entries in the log hold.
+        grand_total: div(invoice.grand_total || 0, QuantumBilling.Currency.unit(invoice.currency))
       }
     )
 

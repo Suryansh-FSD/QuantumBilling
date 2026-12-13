@@ -56,9 +56,11 @@ The release has no Mix executable, and production has no `/dev/mailbox` or `/dev
 
 [`docker-compose.yml`](../docker-compose.yml) runs the same release on one host: PostgreSQL 16, a one-shot `migrate` container, then the app. The image ([`Dockerfile`](../Dockerfile)) includes Chromium and fonts for PDFs and runs as `nobody`.
 
+On Coolify, use [`docker-compose.coolify.yml`](../docker-compose.coolify.yml) instead: Coolify generates the secrets, the app container runs the migrations, and no host port is published. [Deploying on Coolify](deployment-coolify.md) covers the setup and how to use the file on other platforms.
+
 ### Configure and start
 
-Compose reads variables from the shell or from `.env` beside the file. Set `DATABASE_USER`, `DATABASE_PASSWORD`, `SECRET_KEY_BASE`, `TOTP_ENCRYPTION_KEY`, `SECRETS_ENCRYPTION_KEY` and `PHX_HOST`; it refuses to start without the first five. Compose builds `DATABASE_URL` for its own `db` service, so the native `DB_*` settings do not apply.
+Compose reads variables from the shell or from `.env` beside the file. Set `DATABASE_USER`, `DATABASE_PASSWORD`, `SECRET_KEY_BASE`, `TOTP_ENCRYPTION_KEY`, `SECRETS_ENCRYPTION_KEY` and `PHX_HOST`; it refuses to start without any of them. `PHX_HOST` is the public host name, or `localhost` for a trial on your own machine. Compose builds `DATABASE_URL` for its own `db` service, so the native `DB_*` settings do not apply.
 
 The database password is both the PostgreSQL password and part of a URL, so generate it URL-safe:
 
@@ -68,6 +70,8 @@ mix phx.gen.secret            # each of the three keys, separately
 docker compose up -d --build
 docker compose ps
 ```
+
+Without Elixir on the host, `openssl rand -base64 48` makes each key instead.
 
 Startup order is `db` healthy, then `migrate` exits successfully, then `app` starts and reports healthy through `/health`. Migrations run on every `up`; seeding does not.
 
@@ -124,6 +128,11 @@ UPLOADS_DIR=/var/lib/quantum_billing/uploads
 ```
 
 `PHX_HOST` must be the host name browsers use. LiveView refuses a websocket from any other origin, which leaves pages loading but not interactive ("Something went wrong! Attempting to reconnect"); the log says "Could not check origin" and names the origin it saw. Behind a proxy that rewrites the `Origin` header, such as GitHub Codespaces port forwarding (which presents `http://localhost:4000`), list every origin in `PHX_CHECK_ORIGIN`, for example `//localhost,//name-4000.app.github.dev`. `TRUSTED_PROXIES` names the proxy so that client addresses reach the IP allowlist, rate limits and audit log. [Configuration](configuration.md) lists every variable.
+
+Public invoice, quotation and payment pages share a limit of 30 requests per
+minute per client address, including PDF downloads. Calendar feeds have their
+own 60-request allowance. The default Postgres limiter shares both allowances
+across the deployment's app servers.
 
 ### systemd
 
@@ -222,7 +231,7 @@ To make a release:
 
 While the major version is 0, any release may carry migrations that reshape or move data. Before upgrading, read the migrations of every version between the running one and the target. An older release may not understand the newer schema, so going back means restoring the backup, not starting the old build.
 
-Uploaded logos and design assets go to `UPLOADS_DIR`. Without it they go to `priv/static/uploads` inside the versioned directory, and each new version starts without them. Set it once and move any existing uploads there:
+Uploaded logos and design assets go to `UPLOADS_DIR`. Without it they go to `priv/static/uploads` inside the versioned directory, and each new version starts without them. Each file is named after the business that uploaded it, and a weekly job deletes images that no business has used for a day. Set it once and move any existing uploads there:
 
 ```bash
 # Once, before the first start with UPLOADS_DIR set.
@@ -295,8 +304,9 @@ cannot do them for you.
   `DATABASE_URL` and provider secrets come from the host's secret manager or
   service environment — never a file in the release, the repository, a
   ticket or a chat.
-- Generate each key with `mix phx.gen.secret`; never reuse one between
-  installations or environments.
+- Generate each key with `mix phx.gen.secret`, or `openssl rand -base64 48`
+  where Elixir is not installed; never reuse one between installations or
+  environments.
 - Restrict who can read the service environment; rotate `SECRET_KEY_BASE`
   (signs sessions — rotating signs everyone out) and provider credentials
   after anyone with access leaves. The two encryption keys cannot simply be
@@ -347,14 +357,14 @@ Queues share the Repo connection pool with web requests:
 | `webhooks` | 10 | Outgoing endpoint delivery |
 | `maintenance` | 2 | Retention, compliance reminders and calendar sync |
 
-Cron is evaluated in UTC:
+Cron is evaluated in UTC. The three business sweeps run every 15 minutes, and each queues only the businesses whose own clock has just reached the job's time of day, so every business gets them once a day at the same local time, daylight saving included:
 
-| UTC schedule | Job |
+| Schedule | Job |
 | --- | --- |
-| Daily 01:30 | Recurring billing sweep |
-| Daily 02:00 | Audit/delivery/webhook retention |
-| Daily 02:30 | Compliance reminder sweep |
-| Daily 03:00 | Calendar sync sweep |
+| Daily 07:00, business time | Recurring billing sweep |
+| Daily 08:00, business time | Compliance reminder sweep |
+| Daily 08:30, business time | Calendar sync sweep |
+| Daily 02:00 UTC | Audit/delivery/webhook retention |
 | Weekly | Oban job-table reindexing |
 
 Oban leader election coordinates Cron across nodes. The pruner removes completed job history after seven days; Lifeline rescues jobs stuck executing after 30 minutes. Audit retention comes from settings, and email/webhook ledger retention is 90 days in the maintenance worker. See individual worker modules for retry/backoff and uniqueness rules.

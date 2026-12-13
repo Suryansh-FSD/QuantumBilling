@@ -134,6 +134,31 @@ defmodule QuantumBillingWeb.API.ActionsTest do
   end
 
   describe "POST /invoices/:id/e-invoice" do
+    test "rejects domestic B2C with a conflict instead of an internal error" do
+      {raw, _key} = api_key_fixture(["invoices:e_invoice"])
+      invoice = invoice()
+      invoice = Repo.update!(Ecto.Changeset.change(invoice, client_gstin: nil))
+      conn = raw |> api_conn() |> api_post(~p"/api/v1/invoices/#{invoice.id}/e-invoice", %{})
+      assert %{"error" => %{"code" => "einvoice_not_applicable"}} = json_response(conn, 409)
+    end
+
+    test "rejects an export without a GSTIN as unsupported, with the same code" do
+      {raw, _key} = api_key_fixture(["invoices:e_invoice"])
+      invoice = invoice()
+
+      invoice =
+        Repo.update!(
+          Ecto.Changeset.change(invoice, client_gstin: nil, invoice_type: "Export Invoice")
+        )
+
+      conn = raw |> api_conn() |> api_post(~p"/api/v1/invoices/#{invoice.id}/e-invoice", %{})
+
+      assert %{"error" => %{"code" => "einvoice_not_applicable", "message" => message}} =
+               json_response(conn, 409)
+
+      assert message =~ "exports is not supported"
+    end
+
     test "queues registration and says so; a registered invoice says that instead" do
       {raw, _key} = api_key_fixture(["invoices:e_invoice"])
 
@@ -213,7 +238,8 @@ defmodule QuantumBillingWeb.API.ActionsTest do
 
     test "the serializer's fields are exactly the documented ones" do
       assert QuantumBillingWeb.API.V1.CreditNoteJSON.fields() ==
-               ~w(id number date type reason status amounts invoice client_id created_at updated_at)a
+               ~w(id number date type reason status currency currency_exponent amounts invoice
+                  client_id created_at updated_at)a
     end
 
     test "refuse a bad type and fields the API does not take" do

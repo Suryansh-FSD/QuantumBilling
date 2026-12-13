@@ -8,9 +8,10 @@ defmodule QuantumBilling.Accounts do
   alias QuantumBilling.Events
   alias QuantumBilling.Repo
 
-  alias QuantumBilling.Accounts.{Invitation, SignInRequest, User, UserToken, UserNotifier}
+  alias QuantumBilling.Accounts.{Invitation, Scope, SignInRequest, User, UserToken, UserNotifier}
   alias QuantumBilling.Businesses
   alias QuantumBilling.Businesses.{Business, Membership}
+  alias QuantumBilling.Calendars
 
   @doc "Gets a user by email."
   def get_user_by_email(email) when is_binary(email) do
@@ -47,7 +48,7 @@ defmodule QuantumBilling.Accounts do
     |> Repo.insert()
   end
 
-  @doc "Registers a user with a username, email and password. The account starts unconfirmed."
+  @doc "Registers a user with a username, email and password. See `register_user_with_password/2`."
   def register_user_with_password(attrs) do
     register_user_with_password(attrs, nil)
   end
@@ -58,6 +59,10 @@ defmodule QuantumBilling.Accounts do
   Only two ways in: the first account on an empty install (it becomes the
   owner), or an invitation for that exact address. The invitation is claimed in
   the same transaction as the insert, so a token cannot be used twice.
+
+  The first account starts unconfirmed and is activated by its confirmation
+  email. An invited account starts confirmed: the invitation link already
+  proved the address.
   """
   def register_user_with_password(attrs, invitation_token) do
     if bootstrap?() do
@@ -100,7 +105,7 @@ defmodule QuantumBilling.Accounts do
         {0, _} -> {:error, :already_accepted}
       end
     end)
-    |> Ecto.Multi.insert(:user, User.registration_changeset(%User{}, attrs))
+    |> Ecto.Multi.insert(:user, invited_user_changeset(attrs, invitation))
     |> Ecto.Multi.run(:memberships, fn repo, %{user: user} ->
       {:ok, join_invited_businesses(repo, user, invitation)}
     end)
@@ -110,6 +115,20 @@ defmodule QuantumBilling.Accounts do
       {:error, :user, changeset, _changes} -> {:error, changeset}
       {:error, :claim, reason, _changes} -> {:error, invitation_error(attrs, reason)}
     end
+  end
+
+  # The invitation link was emailed to this address, so opening it proves the
+  # mailbox, as a password-reset link does: the account starts confirmed. That
+  # holds only for the address the invitation was sent to, so no other is let in.
+  defp invited_user_changeset(attrs, invitation) do
+    %User{}
+    |> User.registration_changeset(attrs)
+    |> Ecto.Changeset.validate_change(:email, fn :email, email ->
+      if String.downcase(String.trim(email)) == invitation.email,
+        do: [],
+        else: [email: "must be the address the invitation was sent to"]
+    end)
+    |> User.confirm_changeset()
   end
 
   # Claims every pending invitation for this address, across businesses.
@@ -217,25 +236,26 @@ defmodule QuantumBilling.Accounts do
           Repo.rollback(:not_a_member)
 
         %Membership{role: ^role} = membership ->
-          membership
+          {membership, []}
 
         %Membership{role: "owner"} = membership ->
           if count_owners(business) <= 1 do
             Repo.rollback(:last_owner)
           else
             case change_role(membership, role) do
-              {:ok, updated} -> updated
+              {:ok, updated} -> {updated, Calendars.disconnect_member(business, user.id)}
               {:error, changeset} -> Repo.rollback(changeset)
             end
           end
 
         membership ->
           case change_role(membership, role) do
-            {:ok, updated} -> updated
+            {:ok, updated} -> {updated, []}
             {:error, changeset} -> Repo.rollback(changeset)
           end
       end
     end)
+    |> revoke_calendar_grants()
   end
 
   defp change_role(membership, role) do
@@ -259,24 +279,27 @@ defmodule QuantumBilling.Accounts do
         nil ->
           Repo.rollback(:not_a_member)
 
-        %Membership{role: "owner"} = membership ->
-          if count_owners(business) <= 1 do
+        membership ->
+          if membership.role == "owner" and count_owners(business) <= 1 do
             Repo.rollback(:last_owner)
-          else
-            case Repo.delete(membership) do
-              {:ok, deleted} -> deleted
-              {:error, changeset} -> Repo.rollback(changeset)
-            end
           end
 
-        membership ->
           case Repo.delete(membership) do
-            {:ok, deleted} -> deleted
+            {:ok, deleted} -> {deleted, Calendars.disconnect_member(business, user.id)}
             {:error, changeset} -> Repo.rollback(changeset)
           end
       end
     end)
+    |> revoke_calendar_grants()
   end
+
+  # Google is told only after the membership change has committed.
+  defp revoke_calendar_grants({:ok, {membership, grants}}) do
+    Calendars.revoke_grants(grants)
+    {:ok, membership}
+  end
+
+  defp revoke_calendar_grants(error), do: error
 
   @doc "`business`'s pending and recent invitations, newest first."
   def list_invitations(%Business{id: business_id}) do
@@ -364,6 +387,136 @@ defmodule QuantumBilling.Accounts do
   @doc "`business`'s invitation with `id`, or `nil`."
   def get_invitation(%Business{id: business_id}, id),
     do: Repo.get_by(Invitation, id: id, business_id: business_id)
+
+  @doc """
+  Creates an account for a new person and puts it in the scope's business as
+  `attrs["role"]`, the Team page's alternative to an invitation.
+
+  The account starts confirmed, with the owner's temporary password and
+  `password_change_required` set, so its holder must choose their own password
+  before anything else (see `set_initial_password/2`).
+
+  Kept to the one business:
+
+    * the caller must still own the scope's business when the transaction runs,
+      not just when the page loaded (`{:error, :not_owner}`);
+    * the business is the scope's, never one named in `attrs`;
+    * an address that already has an account is refused (`{:error, :email_taken}`)
+      rather than reaching into it: inviting is the way to add an existing account;
+    * only this business's pending invitation for the address is withdrawn;
+      other businesses' are left alone.
+  """
+  def create_member_account(%Scope{} = scope, attrs) when is_map(attrs) do
+    attrs = normalize_email(attrs)
+    role = Map.get(attrs, "role")
+
+    Repo.transaction(fn ->
+      cond do
+        not lock_owner(scope) ->
+          Repo.rollback(:not_owner)
+
+        get_user_by_email(Map.get(attrs, "email") || "") ->
+          Repo.rollback(:email_taken)
+
+        true ->
+          insert_member_account(scope.business, attrs, role)
+      end
+    end)
+  end
+
+  defp insert_member_account(%Business{id: business_id}, attrs, role) do
+    with {:ok, user} <- Repo.insert(User.member_account_changeset(%User{}, attrs)),
+         {:ok, membership} <-
+           %Membership{user_id: user.id, business_id: business_id}
+           |> Membership.changeset(role)
+           |> Repo.insert() do
+      Repo.delete_all(
+        from i in Invitation,
+          where: i.business_id == ^business_id and i.email == ^user.email,
+          where: is_nil(i.accepted_at)
+      )
+
+      %{membership | user: user}
+    else
+      {:error, %Ecto.Changeset{} = changeset} ->
+        if email_taken?(changeset),
+          do: Repo.rollback(:email_taken),
+          else: Repo.rollback(changeset)
+    end
+  end
+
+  # Locks the caller's owner membership of the scope's business, so a demotion
+  # or removal committing at the same moment waits for this one.
+  defp lock_owner(%Scope{user: %User{id: user_id}, business: %Business{id: business_id}}) do
+    Repo.one(
+      from m in Membership,
+        join: business in assoc(m, :business),
+        where: m.user_id == ^user_id and m.business_id == ^business_id and m.role == "owner",
+        where: is_nil(business.archived_at),
+        select: m.id,
+        lock: "FOR SHARE"
+    ) != nil
+  end
+
+  defp lock_owner(_scope), do: false
+
+  defp normalize_email(%{"email" => email} = attrs) when is_binary(email),
+    do: %{attrs | "email" => email |> String.trim() |> String.downcase()}
+
+  defp normalize_email(attrs), do: attrs
+
+  # A second request for the same address that lost the race.
+  defp email_taken?(%Ecto.Changeset{errors: errors}) do
+    Enum.any?(errors, fn
+      {:email, {_message, opts}} -> opts[:constraint] == :unique
+      _other -> false
+    end)
+  end
+
+  @doc "A changeset for the Team page's create-account form. No hashing or DB check."
+  def change_member_account(attrs \\ %{}) do
+    User.member_account_changeset(%User{}, normalize_email(attrs),
+      hash_password: false,
+      validate_unique: false
+    )
+  end
+
+  @doc """
+  A changeset for replacing an owner-given temporary password. It refuses the
+  temporary password itself, since the owner knows it.
+
+  Takes the options of `User.password_changeset/3`. With `hash_password: false`,
+  for live validation, that comparison is skipped: it costs a full hash.
+  """
+  def change_initial_password(%User{} = user, attrs \\ %{}, opts \\ []) do
+    changeset = User.password_changeset(user, attrs, opts)
+    password = Map.get(attrs, "password") || Map.get(attrs, :password)
+
+    if Keyword.get(opts, :hash_password, true) and is_binary(password) and
+         User.valid_password?(user, password) do
+      Ecto.Changeset.add_error(
+        changeset,
+        :password,
+        "must be different from the temporary password"
+      )
+    else
+      changeset
+    end
+  end
+
+  @doc """
+  Replaces the temporary password of an account an owner created, clearing
+  `password_change_required` and expiring every token. Returns the user and
+  the expired tokens. Refuses an account with no temporary password.
+  """
+  def set_initial_password(%User{password_change_required: true} = user, attrs) do
+    user
+    |> change_initial_password(attrs)
+    |> Ecto.Changeset.put_change(:password_change_required, false)
+    |> update_user_and_delete_all_tokens()
+  end
+
+  def set_initial_password(%User{}, _attrs), do: {:error, :not_required}
 
   @doc "A registration changeset. No hashing or DB check, so safe on every keystroke."
   def change_user_registration(user \\ %User{}, attrs \\ %{}) do
@@ -894,11 +1047,15 @@ defmodule QuantumBilling.Accounts do
     end
   end
 
-  @doc "Sets a new password from a reset link, expires every token and confirms the account."
+  @doc """
+  Sets a new password from a reset link, expires every token and confirms the
+  account. A password chosen this way also replaces an owner's temporary one.
+  """
   def reset_user_password(%User{} = user, attrs) do
     user
     |> User.password_changeset(attrs)
     |> User.confirm_changeset()
+    |> Ecto.Changeset.put_change(:password_change_required, false)
     |> update_user_and_delete_all_tokens()
   end
 

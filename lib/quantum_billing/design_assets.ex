@@ -2,7 +2,7 @@ defmodule QuantumBilling.DesignAssets do
   @moduledoc """
   Which uploaded images belong to the current business.
 
-  Upload names are content hashes, so a path says nothing about its owner.
+  Business-prefixed and legacy upload names both require an ownership check.
   Everything that serves or inlines an image checks `owned?/1`: the logo, or
   an image recorded here on upload.
   """
@@ -12,8 +12,12 @@ defmodule QuantumBilling.DesignAssets do
   alias QuantumBilling.DesignAssets.DesignAsset
   alias QuantumBilling.Repo
   alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.Organization
 
-  @path_format ~r"\A/uploads/[a-z0-9]{8,64}\.(png|jpg|gif|webp)\z"
+  # Saved designs: templates, and the copy each invoice and quotation keeps.
+  @layout_tables ~w(invoice_templates invoices quotations)
+
+  @path_format ~r"\A/uploads/(?:biz_[1-9][0-9]*-[0-9a-f]{32}|[a-z0-9]{8,64})\.(png|jpg|gif|webp)\z"
 
   @doc "Whether `path` has the shape of a stored upload. Says nothing about ownership."
   def path?(path) when is_binary(path), do: Regex.match?(@path_format, path)
@@ -35,7 +39,7 @@ defmodule QuantumBilling.DesignAssets do
   end
 
   @doc """
-  Whether `path` is one of this business's design images. Files are shared by hash, so check before deleting.
+  Whether `path` is one of this business's design images. A logo may also be used as a design asset.
   """
   def recorded?(path) when is_binary(path),
     do: Repo.exists?(from a in DesignAsset, where: a.path == ^path)
@@ -53,4 +57,30 @@ defmodule QuantumBilling.DesignAssets do
   end
 
   def owned?(_path), do: false
+
+  @doc """
+  Every upload path the current business still points at: its logo, the images
+  it recorded, and any image in a saved design. `Uploads.sweep/2` keeps these.
+  """
+  def paths_in_use do
+    logos = Repo.all(from o in Organization, select: o.doc_logo_path)
+    recorded = Repo.all(from a in DesignAsset, select: a.path)
+
+    (logos ++ recorded ++ Enum.flat_map(@layout_tables, &layout_paths/1))
+    |> Enum.filter(&is_binary/1)
+    |> Enum.uniq()
+  end
+
+  # Matched in Postgres: a business can hold many invoices, each with its design.
+  # Raw SQL skips Ecto's prefix, so the table is named with its schema.
+  defp layout_paths(table) do
+    %{rows: rows} =
+      Repo.query!("""
+      SELECT DISTINCT m[1]
+      FROM "#{Repo.business_schema!()}".#{table},
+           regexp_matches(layout_xml, '/uploads/[A-Za-z0-9_.-]+', 'g') AS m
+      """)
+
+    Enum.map(rows, fn [path] -> path end)
+  end
 end

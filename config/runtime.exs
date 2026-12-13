@@ -97,7 +97,8 @@ config :quantum_billing,
 
 # Disable only for a self-signed relay on a trusted network.
 config :quantum_billing,
-  smtp_tls_verify: System.get_env("SMTP_TLS_VERIFY") not in ["false", "0"]
+  smtp_tls_verify: System.get_env("SMTP_TLS_VERIFY") not in ["false", "0"],
+  smtp_allow_private_relay: System.get_env("SMTP_ALLOW_PRIVATE_RELAY") in ["true", "1"]
 
 # Trusted proxies (addresses or CIDRs) for x-forwarded-for; empty ignores the
 # header. See QuantumBillingWeb.ClientIP.
@@ -258,7 +259,10 @@ if config_env() == :prod do
     # notices before a request does.
     idle_interval: 15_000
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  # The public host name. Generated links (sign-in emails, payment pages) use
+  # it, and the LiveView socket accepts only this origin unless
+  # PHX_CHECK_ORIGIN says otherwise, so a wrong default would boot broken.
+  host = required_env!.("PHX_HOST")
 
   config :quantum_billing, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 

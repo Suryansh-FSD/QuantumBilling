@@ -7,6 +7,7 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
   use QuantumBillingWeb, :live_view
 
   alias QuantumBilling.Businesses
+  alias QuantumBilling.Events
   alias QuantumBilling.Quotations
   alias QuantumBilling.Quotations.Quotation
   alias QuantumBilling.Templates
@@ -17,6 +18,8 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
 
   # Recorded on the audit row of a client's answer.
   @actor [via: "public link"]
+
+  @changed_notice "This quotation changed. Review the updated version before answering."
 
   @doc """
   The client's link for `token`, named with the current business's slug so
@@ -35,30 +38,87 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
         {:ok, gone(socket)}
 
       quotation ->
-        {:ok,
-         socket
-         |> assign(:page_title, "Quotation #{quotation.number}")
-         |> assign(:business, business)
-         |> assign(:token, token)
-         |> assign(:answer_error, nil)
-         |> assign_quotation(quotation)}
+        quotation =
+          if connected?(socket) do
+            Events.subscribe(Events.quotation_topic(quotation.id))
+            Quotations.get_quotation_by_token(token)
+          else
+            quotation
+          end
+
+        if quotation do
+          {:ok,
+           socket
+           |> assign(:page_title, "Quotation #{quotation.number}")
+           |> assign(:noindex, true)
+           |> assign(:business, business)
+           |> assign(:token, token)
+           |> assign(:answer_error, nil)
+           |> assign_quotation(quotation)}
+        else
+          {:ok, gone(socket)}
+        end
     end
   end
 
-  def handle_event("accept", _params, socket), do: answer(socket, &Quotations.accept/2)
-  def handle_event("decline", _params, socket), do: answer(socket, &Quotations.decline/2)
+  def handle_event("accept", params, socket),
+    do: answer(socket, revision_param(params), &Quotations.accept/3)
+
+  def handle_event("decline", params, socket),
+    do: answer(socket, revision_param(params), &Quotations.decline/3)
+
+  def handle_info({:quotation_changed, id, revision, status}, socket) do
+    current = socket.assigns.quotation
+
+    if current.id == id and (current.revision != revision or current.status != status) do
+      case Quotations.get_quotation_by_token(socket.assigns.token) do
+        nil ->
+          {:noreply, gone(socket)}
+
+        updated ->
+          {:noreply,
+           socket
+           |> assign(:answer_error, change_notice(current, updated, socket.assigns.answer_error))
+           |> assign_quotation(updated)}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # An edit asks the client to look again; an answer given elsewhere (another
+  # tab, or the business through the API) only says what happened.
+  defp change_notice(%Quotation{revision: old}, %Quotation{revision: new}, _notice)
+       when old != new,
+       do: @changed_notice
+
+  defp change_notice(_current, %Quotation{status: "Accepted"}, _notice),
+    do: "This quotation has already been accepted."
+
+  defp change_notice(_current, %Quotation{status: "Declined"}, _notice),
+    do: "This quotation has already been declined."
+
+  defp change_notice(_current, _updated, notice), do: notice
 
   # Re-read by the token: the quotation may have been binned, answered or
   # extended since the page opened.
-  defp answer(socket, action) do
+  defp answer(socket, expected_revision, action) do
     case Quotations.get_quotation_by_token(socket.assigns.token) do
       nil ->
         {:noreply, gone(socket)}
 
       quotation ->
-        case action.(@actor, quotation) do
+        case action.(@actor, quotation, expected_revision) do
           {:ok, updated} ->
             {:noreply, socket |> assign(:answer_error, nil) |> assign_quotation(updated)}
+
+          {:error, :stale_revision} ->
+            current = Quotations.get_quotation_by_token(socket.assigns.token) || quotation
+
+            {:noreply,
+             socket
+             |> assign(:answer_error, @changed_notice)
+             |> assign_quotation(current)}
 
           {:error, _reason} ->
             current = Quotations.get_quotation_by_token(socket.assigns.token) || quotation
@@ -73,6 +133,15 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
         end
     end
   end
+
+  defp revision_param(%{"revision" => value}) when is_binary(value) do
+    case Integer.parse(value) do
+      {revision, ""} -> revision
+      _invalid -> -1
+    end
+  end
+
+  defp revision_param(_missing), do: -1
 
   defp assign_quotation(socket, %Quotation{} = quotation) do
     document = Quotations.as_document(quotation)
@@ -116,7 +185,9 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
               Quotation {@quotation.number}
             </h1>
             <p class="text-xs text-base-content/60 mt-0.5">
-              Dated {@quotation.quotation_date} | Valid until {@quotation.valid_until} | Total:
+              Dated {format_date(@quotation.quotation_date)} · Valid until {format_date(
+                @quotation.valid_until
+              )} · Revision {@quotation.revision} · Total:
               <strong class="text-base-content">{money(@quotation.grand_total, @quotation.currency)}</strong>
             </p>
           </div>
@@ -161,6 +232,7 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
               id="public-decline-quotation"
               type="button"
               phx-click="decline"
+              phx-value-revision={@quotation.revision}
               phx-disable-with="Declining…"
               data-confirm="Decline this quotation?"
               class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-base-300 hover:border-error/40 hover:bg-error/5 hover:text-error text-xs font-semibold transition"
@@ -173,6 +245,7 @@ defmodule QuantumBillingWeb.PublicQuotationLive do
               id="public-accept-quotation"
               type="button"
               phx-click="accept"
+              phx-value-revision={@quotation.revision}
               phx-disable-with="Accepting…"
               data-confirm="Accept this quotation?"
               class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-md transition transform hover:-translate-y-0.5"

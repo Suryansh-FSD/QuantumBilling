@@ -34,7 +34,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.DesignBlocksTest do
     File.write!(source, @png <> :crypto.strong_rand_bytes(8))
     {:ok, path} = Uploads.store(source, "image/png")
     File.rm(source)
-    on_exit(fn -> Uploads.delete(path) end)
+    QuantumBilling.DataCase.remove_upload_on_exit(path)
     path
   end
 
@@ -152,9 +152,12 @@ defmodule QuantumBillingWeb.InvoiceDoc.DesignBlocksTest do
   describe "payment block" do
     setup do
       organization = Settings.get_organization()
+      scope = QuantumBilling.AccountsFixtures.owner_scope_fixture()
 
       {:ok, organization} =
-        Settings.update_section(organization, %{"upi_vpa" => "acme@okhdfcbank"}, :integrations)
+        Settings.update_section(organization, %{"upi_vpa" => "acme@okhdfcbank"}, :integrations,
+          scope: scope
+        )
 
       {:ok, organization} =
         Settings.update_section(
@@ -165,7 +168,8 @@ defmodule QuantumBillingWeb.InvoiceDoc.DesignBlocksTest do
             "bank_account_number" => "5010 0012 3456",
             "bank_ifsc" => "hdfc0001234"
           },
-          :invoice
+          :invoice,
+          scope: scope
         )
 
       %{organization: organization}

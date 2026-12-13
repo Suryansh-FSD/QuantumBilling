@@ -73,6 +73,17 @@ defmodule QuantumBilling.Invoices.Invoice do
     field :company_address, :string
     field :company_gstin, :string
     field :company_state, :string
+    # Saudi e-invoicing (ZATCA Phase 1), snapshotted from the business: the
+    # Arabic name and address, and the VAT country the invoice was issued
+    # under. See QuantumBilling.Zatca.
+    field :company_name_ar, :string
+    field :company_address_ar, :string
+    field :company_vat_country, :string
+
+    # The bank and UPI details the invoice was issued with, string keys. nil
+    # (a quotation) means the business's current details.
+    # See Organization.payee_snapshot/1 and Organization.with_payee/2.
+    field :payee_snapshot, :map
 
     field :remarks, :string
     field :terms, :string
@@ -95,6 +106,13 @@ defmodule QuantumBilling.Invoices.Invoice do
     field :company_tax_number, :string
     field :client_tax_number, :string
     field :reverse_charge, :boolean, default: false
+    # GST reverse charge: the tax the recipient pays. The invoice charges none,
+    # so the columns above are 0; these keep it for the document, GSTR-1 and
+    # the e-invoice. 0 on every other invoice.
+    field :rc_cgst_amount, :integer, default: 0
+    field :rc_sgst_amount, :integer, default: 0
+    field :rc_igst_amount, :integer, default: 0
+    field :rc_cess_amount, :integer, default: 0
     field :prices_include_tax, :boolean, default: false
     field :round_to_whole_units, :boolean, default: true
 
@@ -124,6 +142,8 @@ defmodule QuantumBilling.Invoices.Invoice do
     field :razorpay_payment_link_id, :string
     field :razorpay_payment_url, :string
     field :razorpay_payment_id, :string
+    field :razorpay_payment_link_amount, :integer
+    field :settled_amount, :integer
 
     # Token for the public payment page
     field :public_token, :string
@@ -160,7 +180,8 @@ defmodule QuantumBilling.Invoices.Invoice do
   # passed as `trusted`, never read from params.
   @trusted ~w(invoice_number company_name company_address company_gstin company_state
               status template_id layout_xml tax_regime prices_include_tax
-              round_to_whole_units company_tax_number quotation_id)a
+              round_to_whole_units company_tax_number quotation_id company_name_ar
+              company_address_ar company_vat_country payee_snapshot)a
 
   @doc """
   Builds an invoice changeset, including its line items.
@@ -172,21 +193,24 @@ defmodule QuantumBilling.Invoices.Invoice do
     |> cast(attrs, @castable)
     |> change(Map.take(trusted, @trusted))
     |> default_currency(attrs, trusted)
+    |> freeze_currency("invoice")
     |> ensure_public_token()
     |> validate_inclusion(:tax_regime, Tax.regime_codes())
+    |> validate_currency_regime()
     |> cast_items(attrs)
     |> validate_required([:invoice_date, :client_name])
     |> validate_inclusion(:invoice_type, @invoice_types)
     |> validate_inclusion(:status, @statuses)
     |> validate_place_of_supply()
     |> validate_client_tax_number()
+    |> validate_reverse_charge_buyer()
     |> validate_inclusion(:currency, QuantumBilling.Currency.codes(),
       message: "is not a supported currency"
     )
     |> validate_due_date()
     |> CustomFields.cast("invoice", attrs)
     |> validate_has_items()
-    |> recalculate()
+    |> recalculate_unless_issued()
     # Backstop for the numbering transaction: a clash becomes a changeset error.
     |> unique_constraint(:invoice_number,
       message: "has already been used — check the numbering series in Settings"
@@ -226,7 +250,33 @@ defmodule QuantumBilling.Invoices.Invoice do
         do: {:vat, TaxRates.rates_by_id()},
         else: :gst
 
-    &InvoiceItem.changeset(&1, &2, definitions, tax)
+    currency = get_field(changeset, :currency)
+
+    &InvoiceItem.changeset(&1, &2, definitions, tax, currency)
+  end
+
+  # A saved document keeps its currency: every amount on it is in that
+  # currency's minor units. Nothing in the app changes it; this stops a
+  # crafted form or restore from doing so.
+  @doc false
+  def freeze_currency(changeset, noun) do
+    if changeset.data.id && changed?(changeset, :currency) do
+      changeset
+      |> delete_change(:currency)
+      |> add_error(:currency, "can't be changed after the #{noun} is saved")
+    else
+      changeset
+    end
+  end
+
+  # Three-decimal currencies are VAT-only (see QuantumBilling.Currency).
+  @doc false
+  def validate_currency_regime(changeset) do
+    currency = get_field(changeset, :currency)
+
+    if QuantumBilling.Currency.vat_only?(currency) and get_field(changeset, :tax_regime) != "vat",
+      do: add_error(changeset, :currency, "#{currency} needs the VAT tax regime"),
+      else: changeset
   end
 
   # India GST needs a state for the place of supply; VAT does not use one.
@@ -345,6 +395,22 @@ defmodule QuantumBilling.Invoices.Invoice do
     end
   end
 
+  # Everything the totals are worked out from (see tax_context/1).
+  @totals_inputs ~w(items tax_regime place_of_supply company_state reverse_charge
+                    prices_include_tax round_to_whole_units currency)a
+
+  # An issued invoice keeps the totals it was issued with until something they
+  # are worked out from changes. Re-saving it for its notes or due date must
+  # not move its tax by a paisa under a newer rounding rule.
+  defp recalculate_unless_issued(%Ecto.Changeset{data: %__MODULE__{id: id, status: status}} = cs)
+       when not is_nil(id) and status != "Draft" do
+    if Enum.any?(@totals_inputs, &Map.has_key?(cs.changes, &1)),
+      do: recalculate(cs),
+      else: cs
+  end
+
+  defp recalculate_unless_issued(changeset), do: recalculate(changeset)
+
   @doc "Writes the computed totals onto the changeset. The form calls it for the live summary."
   def recalculate(changeset) do
     items = get_field(changeset, :items) || []
@@ -362,7 +428,32 @@ defmodule QuantumBilling.Invoices.Invoice do
     |> put_change(:tax_breakdown, totals.tax_breakdown)
     |> put_change(:round_off, totals.round_off)
     |> put_change(:grand_total, totals.grand_total)
+    |> put_change(:rc_cgst_amount, totals.rc_cgst_amount)
+    |> put_change(:rc_sgst_amount, totals.rc_sgst_amount)
+    |> put_change(:rc_igst_amount, totals.rc_igst_amount)
+    |> put_change(:rc_cess_amount, totals.rc_cess_amount)
   end
+
+  @doc """
+  Under GST, reverse charge needs a registered recipient: the tax moves to a
+  buyer who pays it under their own GSTIN. Shared with quotations.
+  """
+  def validate_reverse_charge_buyer(changeset) do
+    if get_field(changeset, :reverse_charge) == true and
+         (get_field(changeset, :tax_regime) || "gst") == "gst" do
+      validate_required(changeset, [:client_gstin],
+        message: "is required for a reverse-charge invoice: the buyer pays the tax"
+      )
+    else
+      changeset
+    end
+  end
+
+  @doc "True when the recipient pays this GST invoice's tax (reverse charge)."
+  def gst_reverse_charge?(%{reverse_charge: true} = document),
+    do: Map.get(document, :tax_regime, "gst") in ["gst", nil]
+
+  def gst_reverse_charge?(_document), do: false
 
   @doc "What `QuantumBilling.Tax.totals/2` needs to know about the invoice."
   def tax_context(%Ecto.Changeset{} = changeset) do
@@ -371,7 +462,8 @@ defmodule QuantumBilling.Invoices.Invoice do
       intra_state?: intra_state?(changeset),
       reverse_charge: get_field(changeset, :reverse_charge) == true,
       prices_include_tax: get_field(changeset, :prices_include_tax) == true,
-      round_to_whole_units: get_field(changeset, :round_to_whole_units) != false
+      round_to_whole_units: get_field(changeset, :round_to_whole_units) != false,
+      currency: get_field(changeset, :currency)
     }
   end
 

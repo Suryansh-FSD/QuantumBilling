@@ -23,10 +23,37 @@ defmodule QuantumBillingWeb.PublicInvoiceLiveTest do
     {:ok, view, html} = live(conn, ~p"/pay/#{invoice.public_token}")
     assert html =~ "INV-9910"
     assert html =~ "Zeta Logistics"
+    assert html =~ "Issued on 01 Mar 2026"
     assert html =~ "Pay Now via UPI / Card"
 
     # Clicking pay_now triggers redirect or payment link creation
     assert render_click(view, "pay_now")
+  end
+
+  test "public invoice page sends noindex header and meta tag", %{conn: conn} do
+    invoice =
+      Repo.insert!(%Invoice{
+        invoice_number: "INV-NOINDEX",
+        invoice_date: ~D[2026-03-01],
+        place_of_supply: "Maharashtra",
+        company_state: "Maharashtra",
+        client_name: "Private Customer",
+        public_token: "tok_noindex_page",
+        grand_total: 10000
+      })
+
+    conn = get(conn, ~p"/pay/#{invoice.public_token}")
+
+    assert conn.status == 200
+    assert get_resp_header(conn, "x-robots-tag") == ["noindex, nofollow"]
+    assert html_response(conn, 200) =~ ~s(name="robots" content="noindex, nofollow")
+  end
+
+  test "robots.txt disallows public invoice routes" do
+    robots = File.read!(Path.expand("../../../priv/static/robots.txt", __DIR__))
+
+    assert robots =~ "Disallow: /p/"
+    assert robots =~ "Disallow: /pay/"
   end
 
   test "the customer's document download does not require a login", %{conn: conn} do
@@ -48,6 +75,7 @@ defmodule QuantumBillingWeb.PublicInvoiceLiveTest do
     conn = get(conn, ~p"/pay/#{invoice.public_token}/pdf")
 
     assert conn.status == 200
+    assert get_resp_header(conn, "x-robots-tag") == ["noindex, nofollow"]
     refute redirected_to?(conn)
 
     case QuantumBillingWeb.InvoiceDoc.PDF.executable() do
@@ -117,6 +145,42 @@ defmodule QuantumBillingWeb.PublicInvoiceLiveTest do
     refute has_element?(view, "#pay-now")
     refute has_element?(view, "#upi-payment")
     refute has_element?(view, ~s(button[phx-click="pay_now"]))
+  end
+
+  test "refreshes the amount due after a note and pays it through a new link", %{conn: conn} do
+    client = Repo.insert!(%QuantumBilling.Clients.Client{name: "Example Buyer"})
+
+    invoice =
+      Repo.insert!(%Invoice{
+        invoice_number: "INV-9913",
+        invoice_date: ~D[2026-03-01],
+        place_of_supply: "Maharashtra",
+        company_state: "Maharashtra",
+        client_id: client.id,
+        client_name: client.name,
+        public_token: "tok_test_public_9913",
+        taxable_value: 100_000,
+        cgst_amount: 9_000,
+        sgst_amount: 9_000,
+        grand_total: 118_000,
+        razorpay_payment_link_id: "plink_old",
+        razorpay_payment_url: "https://rzp.io/i/old"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/pay/#{invoice.public_token}")
+
+    assert {:ok, _note} =
+             QuantumBilling.CreditNotes.create_credit_note_for_invoice(invoice, %{
+               "grand_total" => "236"
+             })
+
+    assert has_element?(view, "#upi-payment h2", "944")
+    assert {:error, {:redirect, %{to: url}}} = render_click(element(view, "#pay-now"))
+
+    replaced = Repo.reload!(invoice)
+    assert url == replaced.razorpay_payment_url
+    assert replaced.razorpay_payment_link_amount == 94_400
+    refute replaced.razorpay_payment_link_id == "plink_old"
   end
 
   test "an invoice cancelled while the page was open is not sent to pay", %{conn: conn} do

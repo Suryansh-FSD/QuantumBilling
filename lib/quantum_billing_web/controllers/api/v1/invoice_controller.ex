@@ -48,9 +48,11 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
   defp create_invoice(conn) do
     key = conn.assigns.api_key
 
-    regime = QuantumBilling.Settings.get_organization() |> Organization.tax_regime()
+    organization = QuantumBilling.Settings.get_organization()
+    regime = Organization.tax_regime(organization)
+    currency = Organization.currency_code(organization)
 
-    with {:ok, client_id, attrs} <- InvoiceParams.cast(conn.body_params, regime),
+    with {:ok, client_id, attrs} <- InvoiceParams.cast(conn.body_params, regime, currency),
          {:client, %Clients.Client{} = client} <- {:client, Clients.get_client(client_id)},
          {:ok, invoice} <-
            attrs |> Map.merge(Invoices.client_snapshot(client)) |> Invoices.create_invoice() do
@@ -73,7 +75,7 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
 
   @doc """
   `POST /invoices/:id/payments`: a payment received outside the gateway. The
-  amount must cover the invoice; see `QuantumBilling.Payments.record_payment/4`.
+  amount must cover the invoice balance; see `QuantumBilling.Payments.record_payment/4`.
   """
   def record_payment(conn, %{"id" => id}) do
     Idempotency.run(conn, fn ->
@@ -86,6 +88,9 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
            api_key: conn.assigns.api_key
          })}
       else
+        {:error, :invoice_not_found} ->
+          not_found_body()
+
         {:invoice, nil} ->
           not_found_body()
 
@@ -101,7 +106,7 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
         {:error, :partial_payment} ->
           validation_failed(%{
             "amount" => [
-              "must cover the invoice's grand total; partial payments are not supported"
+              "must cover the invoice balance after credit and debit notes"
             ]
           })
 
@@ -160,7 +165,8 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
   `POST /invoices/:id/e-invoice`: queues registration with the IRP. Answers
   202 while queued; the result arrives as `invoice.e_invoice_generated` or
   `invoice.e_invoice_failed`, or by fetching the invoice. A VAT invoice or
-  business gets 409 `gst_only`.
+  business gets 409 `gst_only`, and an invoice without a client GSTIN (a
+  domestic B2C supply, or an export) gets 409 `einvoice_not_applicable`.
   """
   def register_e_invoice(conn, %{"id" => id}) do
     Idempotency.run(conn, fn ->
@@ -176,6 +182,9 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
 
         {:conflict, code, message} ->
           conflict(code, message)
+
+        {:error, {:einvoice_ineligible, message}} ->
+          conflict(:einvoice_not_applicable, message)
 
         {:error, :gst_only} ->
           conflict(:gst_only, QuantumBilling.Tax.gst_only_message(:e_invoice))

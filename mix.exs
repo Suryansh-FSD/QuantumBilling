@@ -74,7 +74,9 @@ defmodule QuantumBilling.MixProject do
       # 2FA: TOTP codes and the enrolment QR, both local.
       {:nimble_totp, "~> 1.0"},
       {:eqrcode, "~> 0.2"},
-      {:oban, "~> 2.18"}
+      {:oban, "~> 2.18"},
+      # The IANA time zone database, so business dates follow daylight saving time.
+      {:tz, "~> 0.28.4"}
     ]
   end
 

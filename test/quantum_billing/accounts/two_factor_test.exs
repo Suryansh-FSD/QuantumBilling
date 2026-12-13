@@ -85,6 +85,37 @@ defmodule QuantumBilling.Accounts.TwoFactorTest do
     end
   end
 
+  describe "cancel_enrolment/1" do
+    setup :enrolling
+
+    test "clears pending credentials and prevents confirmation of the cancelled setup", %{
+      user: pending
+    } do
+      code = current_code(pending)
+
+      assert {:ok, user} = TwoFactor.cancel_enrolment(pending)
+      refute TwoFactor.pending?(user)
+      refute TwoFactor.enabled?(user)
+      assert Repo.reload!(user).totp_secret == nil
+      assert {:error, :not_enrolling} = TwoFactor.confirm_enrolment(pending, code)
+    end
+
+    test "keeps a replacement setup when the old one is cancelled", %{user: pending} do
+      {:ok, replacement} = TwoFactor.start_enrolment(pending)
+
+      assert {:error, :not_pending} = TwoFactor.cancel_enrolment(pending)
+      assert Repo.reload!(replacement) == replacement
+    end
+
+    test "keeps confirmed credentials when setup is restarted using older account state",
+         %{user: pending} do
+      {:ok, confirmed, _codes} = TwoFactor.confirm_enrolment(pending, current_code(pending))
+
+      assert {:error, :already_enabled} = TwoFactor.start_enrolment(pending)
+      assert Repo.reload!(confirmed) == confirmed
+    end
+  end
+
   describe "verify/2 with a TOTP code" do
     setup :enrolled
 

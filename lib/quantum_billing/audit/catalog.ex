@@ -51,6 +51,7 @@ defmodule QuantumBilling.Audit.Catalog do
     {"generate_e_way_bill", "Generated e-way bill", "E-way bills", "hero-truck", :create},
     {"update_e_way_bill_part_b", "Updated e-way bill vehicle", "E-way bills", "hero-truck",
      :update},
+    {"extend_e_way_bill", "Extended e-way bill validity", "E-way bills", "hero-clock", :update},
     {"cancel_e_way_bill", "Cancelled e-way bill", "E-way bills", "hero-no-symbol", :danger},
     {"bin_e_way_bill", "Moved e-way bill to the Bin", "E-way bills", "hero-trash", :danger},
     {"restore_e_way_bill", "Restored e-way bill from the Bin", "E-way bills",
@@ -122,6 +123,7 @@ defmodule QuantumBilling.Audit.Catalog do
      :danger},
     # Team
     {"member_invited", "Invited member", "Team", "hero-user-plus", :create},
+    {"member_account_created", "Created member account", "Team", "hero-user-plus", :create},
     {"invitation_revoked", "Revoked invitation", "Team", "hero-user-minus", :danger},
     {"member_role_changed", "Changed member's role", "Team", "hero-shield-check", :update},
     {"member_removed", "Removed member", "Team", "hero-user-minus", :danger},
@@ -233,7 +235,7 @@ defmodule QuantumBilling.Audit.Catalog do
     field = to_string(field)
 
     field in ~w(subtotal grand_total amount amount_paid taxable_value tax_total discount_total
-                round_off total_value) or
+                round_off total_value accepted_total) or
       String.ends_with?(field, "_amount")
   end
 
@@ -248,6 +250,7 @@ defmodule QuantumBilling.Audit.Catalog do
       "sgst_amount" => "SGST",
       "igst_amount" => "IGST",
       "cess_amount" => "Cess",
+      "accepted_total" => "Accepted total",
       "smtp_password" => "SMTP password",
       "smtp_host" => "SMTP host",
       "smtp_port" => "SMTP port",

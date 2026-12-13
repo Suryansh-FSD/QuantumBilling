@@ -1,12 +1,14 @@
 defmodule QuantumBilling.SettingsTest do
   use QuantumBilling.DataCase, async: true
 
-  alias QuantumBilling.Repo
+  import QuantumBilling.AccountsFixtures
+
+  alias QuantumBilling.{Accounts, Audit, Mail, Repo}
   alias QuantumBilling.Settings
   alias QuantumBilling.Settings.Organization
 
-  defp save(attrs, section) do
-    Settings.update_section(Settings.get_organization(), attrs, section)
+  defp save(attrs, section, opts \\ []) do
+    Settings.update_section(Settings.get_organization(), attrs, section, opts)
   end
 
   describe "inspect/2 for the Organization module" do
@@ -238,7 +240,8 @@ defmodule QuantumBilling.SettingsTest do
                    "bank_ifsc" => "hdfc0001234",
                    "bank_account_number" => "5010 0012 3456"
                  },
-                 :invoice
+                 :invoice,
+                 scope: owner_scope_fixture()
                )
 
       assert organization.bank_account_name == "Acme Traders"
@@ -251,6 +254,58 @@ defmodule QuantumBilling.SettingsTest do
                save(%{"bank_ifsc" => "HDFC1234", "bank_account_number" => "12ab"}, :invoice)
 
       assert %{bank_ifsc: [_], bank_account_number: [_]} = errors_on(changeset)
+    end
+  end
+
+  describe "payee authorization and audit" do
+    test "checks current membership when writing bank and UPI details" do
+      scope = owner_scope_fixture()
+      owner_fixture()
+      assert {:ok, _} = Accounts.set_role(scope.business, scope.user, "staff")
+
+      assert {:error, bank} =
+               save(%{"bank_account_number" => "1234567890"}, :invoice, scope: scope)
+
+      assert errors_on(bank).bank_account_number == ["can only be changed by a business owner"]
+
+      assert {:error, upi} = save(%{"upi_vpa" => "acme@okaxis"}, :integrations, scope: scope)
+      assert errors_on(upi).upi_vpa == ["can only be changed by a business owner"]
+
+      assert is_nil(Settings.get_organization().bank_account_number)
+      assert is_nil(Settings.get_organization().upi_vpa)
+    end
+
+    test "audits masked account values and notifies another owner of bank and UPI changes" do
+      scope = owner_scope_fixture()
+      other = owner_fixture()
+      assert {:ok, _} = save(%{"bank_account_number" => "501000123456"}, :invoice, scope: scope)
+      assert {:ok, _} = save(%{"bank_account_number" => "501009876543"}, :invoice, scope: scope)
+      assert {:ok, _} = save(%{"upi_vpa" => "acme@okaxis"}, :integrations, scope: scope)
+      assert {:ok, _} = save(%{"invoice_due_days" => "21"}, :invoice)
+
+      logs = Audit.list_audit_logs()
+
+      assert Enum.any?(logs, fn entry ->
+               entry.action == "settings_updated" and entry.user_id == scope.user.id and
+                 entry.details["section"] == "invoice" and
+                 entry.details["changes"]["bank_account_number"] == %{
+                   "from" => "••••3456",
+                   "to" => "••••6543"
+                 }
+             end)
+
+      assert Enum.any?(logs, fn entry ->
+               entry.action == "settings_updated" and entry.details["section"] == "invoice" and
+                 get_in(entry.details, ["changes", "invoice_due_days", "to"]) == 21
+             end)
+
+      alerts =
+        Enum.filter(Mail.list_recent_deliveries(), fn delivery ->
+          delivery.to_email == other.email and
+            delivery.subject =~ "changed invoice payment details"
+        end)
+
+      assert length(alerts) == 3
     end
   end
 

@@ -45,7 +45,7 @@ defmodule QuantumBillingWeb.EWayBillExportController do
     rows =
       Enum.map(
         rows,
-        &(csv_row(&1) ++ CustomFieldComponents.export_cells(definitions, &1.custom_fields))
+        &(csv_row(&1) ++ CustomFieldComponents.export_cells(definitions, &1.custom_fields, "INR"))
       )
 
     send_download(conn, {:binary, to_csv(headers, rows)}, filename: "e-way-bills.csv")
@@ -84,7 +84,10 @@ defmodule QuantumBillingWeb.EWayBillExportController do
   defp valid_until(nil), do: ""
 
   defp valid_until(%NaiveDateTime{} = valid_until) do
-    Calendar.strftime(valid_until, "%d/%m/%Y %H:%M")
+    # Stored in UTC; exported in Indian time.
+    valid_until
+    |> QuantumBilling.EWayBills.Validity.to_ist()
+    |> Calendar.strftime("%d/%m/%Y %H:%M")
   end
 
   # Plain rupee numbers, from paise, so a spreadsheet can sum them.

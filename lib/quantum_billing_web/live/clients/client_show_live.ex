@@ -233,7 +233,6 @@ defmodule QuantumBillingWeb.ClientShowLive do
         </:actions>
       </.header>
 
-      <%!-- Each tile has an id so tests can target it. --%>
       <div id="client-summary" class="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <.summary_tile
           id="client-outstanding"

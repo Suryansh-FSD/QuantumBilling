@@ -417,6 +417,7 @@ defmodule QuantumBilling.Clients.Import do
   @spec classify([[String.t()]], map, String.t(), list) :: [row]
   def classify(rows, mapping, regime, definitions) do
     existing = existing_keys()
+    currency = QuantumBilling.Settings.currency_code()
 
     {classified, _seen} =
       rows
@@ -441,7 +442,7 @@ defmodule QuantumBilling.Clients.Import do
             {%{base | errors: [repeat_message(key)]} |> Map.put(:status, :duplicate), seen}
 
           true ->
-            changeset = changeset(attrs, regime, definitions)
+            changeset = changeset(attrs, regime, definitions, currency)
 
             if changeset.valid? do
               {Map.put(base, :status, :ready), Enum.into(keys, seen)}
@@ -457,14 +458,15 @@ defmodule QuantumBilling.Clients.Import do
 
   @doc """
   The insert changeset for one row's attrs. Same rules as the client form;
-  the custom field definitions are passed in so each row costs no query.
+  the custom field definitions and the business currency are passed in so
+  each row costs no query.
   """
-  def changeset(attrs, regime, definitions) do
+  def changeset(attrs, regime, definitions, currency) do
     {custom, standard} = Map.pop(attrs, "custom_fields", %{})
 
     %Client{}
-    |> Client.changeset(standard, regime)
-    |> CustomFields.cast("client", %{"custom_fields" => custom}, definitions)
+    |> Client.changeset(standard, regime, currency)
+    |> CustomFields.cast("client", %{"custom_fields" => custom}, definitions, currency)
   end
 
   @doc "Client attrs (string keys) from one row's values."
@@ -648,16 +650,25 @@ defmodule QuantumBilling.Clients.Import do
 
   defp amount(value) do
     value
-    |> String.replace(~r/(?i)\b(rs|inr|aed|usd|gbp|eur|sar)\b\.?/u, "")
+    |> String.replace(~r/(?i)\b(rs|inr|aed|usd|gbp|eur|sar|qar|kwd|bhd|omr)\b\.?/u, "")
     |> String.replace(~r/[₹$€£,\s]/u, "")
   end
 
-  # "Net 30", "30 days" => "30"; "Due on receipt" => "0".
+  # "Net 30", "Net30", "Net-30", "30 days", "30days" => "30"; "Due on receipt" => "0".
+  # Any run of whitespace, including the non-breaking space spreadsheets export,
+  # counts as one space. A hyphen is accepted only straight after "Net", so
+  # "Net -15" and "-30" are still left for validation to refuse.
   defp terms(value) do
-    cond do
-      match = Regex.run(~r/\d+/, value) -> hd(match)
-      String.contains?(String.downcase(value), "receipt") -> "0"
-      true -> value
+    case value |> String.downcase() |> String.replace(~r/\s+/u, " ") do
+      receipt
+      when receipt in ["due on receipt", "on receipt", "due upon receipt", "upon receipt"] ->
+        "0"
+
+      text ->
+        case Regex.run(~r/\A(?:net(?:-| ?))?(\d+)(?: ?days?)?\z/, text, capture: :all_but_first) do
+          [days] -> days
+          _invalid -> value
+        end
     end
   end
 

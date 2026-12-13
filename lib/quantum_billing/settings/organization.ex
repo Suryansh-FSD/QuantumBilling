@@ -14,6 +14,7 @@ defmodule QuantumBilling.Settings.Organization do
   alias QuantumBilling.GST
   alias QuantumBilling.Money.Paise
   alias QuantumBilling.Tax
+  alias QuantumBilling.Webhooks.UrlGuard
 
   @gst_rates [0, 5, 12, 18, 28]
 
@@ -26,7 +27,48 @@ defmodule QuantumBilling.Settings.Organization do
     "YYYY-MM-DD"
   ]
 
-  @timezones ["Asia/Kolkata"]
+  # The zone each tax country's businesses start on: India for GST, and one per
+  # VAT country.
+  @country_timezones %{
+    "IN" => "Asia/Kolkata",
+    "AE" => "Asia/Dubai",
+    "SA" => "Asia/Riyadh",
+    "BH" => "Asia/Bahrain",
+    "OM" => "Asia/Muscat",
+    "GB" => "Europe/London",
+    "AT" => "Europe/Vienna",
+    "BE" => "Europe/Brussels",
+    "BG" => "Europe/Sofia",
+    "CY" => "Asia/Nicosia",
+    "CZ" => "Europe/Prague",
+    "DE" => "Europe/Berlin",
+    "DK" => "Europe/Copenhagen",
+    "EE" => "Europe/Tallinn",
+    "ES" => "Europe/Madrid",
+    "FI" => "Europe/Helsinki",
+    "FR" => "Europe/Paris",
+    "GR" => "Europe/Athens",
+    "HR" => "Europe/Zagreb",
+    "HU" => "Europe/Budapest",
+    "IE" => "Europe/Dublin",
+    "IT" => "Europe/Rome",
+    "LT" => "Europe/Vilnius",
+    "LU" => "Europe/Luxembourg",
+    "LV" => "Europe/Riga",
+    "MT" => "Europe/Malta",
+    "NL" => "Europe/Amsterdam",
+    "PL" => "Europe/Warsaw",
+    "PT" => "Europe/Lisbon",
+    "RO" => "Europe/Bucharest",
+    "SE" => "Europe/Stockholm",
+    "SI" => "Europe/Ljubljana",
+    "SK" => "Europe/Bratislava"
+  }
+
+  # Islands that keep a different clock from their country's mainland.
+  @island_timezones %{"Atlantic/Canary" => "ES", "Atlantic/Azores" => "PT"}
+
+  @timezones Map.values(@country_timezones) ++ Map.keys(@island_timezones)
 
   @languages ["en"]
 
@@ -36,6 +78,10 @@ defmodule QuantumBilling.Settings.Organization do
     field :company_name, :string
     field :trade_name, :string
     field :address, :string
+    # Arabic name and address, printed on Saudi invoices (ZATCA Phase 1). The
+    # name is also the seller name in the QR code.
+    field :company_name_ar, :string
+    field :address_ar, :string
     # Kept apart from the address: the e-invoice schema needs city and PIN as fields.
     field :city, :string
     field :pincode, :string
@@ -142,7 +188,8 @@ defmodule QuantumBilling.Settings.Organization do
   end
 
   @general ~w(company_name trade_name address city pincode phone email gstin pan
-              state currency financial_year timezone date_format)a
+              state currency financial_year timezone date_format company_name_ar
+              address_ar)a
 
   @invoice ~w(invoice_prefix invoice_next_number invoice_number_padding
               invoice_due_days invoice_terms credit_note_prefix credit_note_next_number
@@ -188,8 +235,10 @@ defmodule QuantumBilling.Settings.Organization do
     |> cast(attrs, @general)
     |> validate_required([:company_name])
     |> validate_length(:company_name, max: 160)
-    # An Indian PIN is exactly six digits.
-    |> validate_format(:pincode, ~r/^\d{6}$/, message: "must be six digits")
+    |> validate_length(:company_name_ar, max: 160)
+    |> validate_qr_bytes(:company_name_ar)
+    |> validate_length(:address_ar, max: 500)
+    |> validate_postal_code()
     |> validate_format(:email, ~r/^[^@,;\s]+@[^@,;\s]+$/,
       message: "must have the @ sign and no spaces"
     )
@@ -198,6 +247,7 @@ defmodule QuantumBilling.Settings.Organization do
     |> GST.validate_gstin_matches_pan(:gstin, :pan)
     |> validate_inclusion(:state, EWayBillForm.states())
     |> validate_inclusion(:currency, @currencies)
+    |> validate_currency_regime(:currency)
     |> validate_inclusion(:date_format, @date_formats)
     |> validate_inclusion(:timezone, @timezones)
   end
@@ -245,7 +295,9 @@ defmodule QuantumBilling.Settings.Organization do
     )
     |> validate_required([:tax_regime])
     |> validate_inclusion(:tax_regime, Tax.regime_codes())
+    |> validate_currency_regime(:tax_regime)
     |> validate_vat()
+    |> follow_country_timezone()
   end
 
   def changeset(organization, attrs, :notifications) do
@@ -273,13 +325,14 @@ defmodule QuantumBilling.Settings.Organization do
     |> cast(attrs, @smtp)
     |> keep_stored_secrets()
     |> trim(@smtp)
-    |> validate_number(:smtp_port, greater_than: 0, less_than: 65536)
+    |> validate_smtp_port()
     |> validate_format(:smtp_from_email, ~r/^[^@,;\s]+@[^@,;\s]+$/,
       message: "must have the @ sign and no spaces"
     )
     |> validate_format(:smtp_host, ~r|^[^\s/:]+$|,
       message: "must be a hostname only, without https:// or a port"
     )
+    |> validate_smtp_host_guard()
     |> validate_smtp_credentials_paired()
   end
 
@@ -347,6 +400,57 @@ defmodule QuantumBilling.Settings.Organization do
       add_error(changeset, :smtp_password, "is required when a username is set")
     else
       changeset
+    end
+  end
+
+  # Runs on every keystroke, so no DNS here: `validate_smtp_relay/1` resolves on save.
+  defp validate_smtp_host_guard(changeset) do
+    guard_smtp_host(changeset, &UrlGuard.check_smtp_host_name/1)
+  end
+
+  @doc """
+  Refuses an SMTP host that resolves to a private address. It looks the host
+  up in DNS, so `Settings.update_section/4` runs it on save, not while typing.
+  """
+  def validate_smtp_relay(changeset) do
+    if changeset.valid? do
+      guard_smtp_host(changeset, &UrlGuard.check_smtp_host/1)
+    else
+      changeset
+    end
+  end
+
+  defp guard_smtp_host(changeset, check) do
+    host = get_field(changeset, :smtp_host)
+
+    cond do
+      not present?(host) ->
+        changeset
+
+      UrlGuard.private_smtp_relays_allowed?() ->
+        changeset
+
+      true ->
+        case check.(host) do
+          :ok -> changeset
+          {:error, message} -> add_error(changeset, :smtp_host, message)
+        end
+    end
+  end
+
+  defp validate_smtp_port(changeset) do
+    changeset =
+      validate_number(changeset, :smtp_port,
+        greater_than: 0,
+        less_than_or_equal_to: 65_535
+      )
+
+    if UrlGuard.private_smtp_relays_allowed?() or not changeset.valid? do
+      changeset
+    else
+      validate_inclusion(changeset, :smtp_port, [25, 465, 587, 2525],
+        message: "must be one of 25, 465, 587 or 2525"
+      )
     end
   end
 
@@ -458,6 +562,44 @@ defmodule QuantumBilling.Settings.Organization do
 
   defp present?(value), do: is_binary(value) and String.trim(value) != ""
 
+  # The QR code gives each field one length byte: at most 255 bytes of UTF-8,
+  # which for Arabic is about 127 letters.
+  defp validate_qr_bytes(changeset, field) do
+    validate_change(changeset, field, fn ^field, value ->
+      if byte_size(value) <= 255,
+        do: [],
+        else: [{field, "is too long for the invoice QR code; shorten it"}]
+    end)
+  end
+
+  # An Indian PIN is six digits, a Saudi postal code five.
+  defp validate_postal_code(changeset) do
+    if saudi?(changeset) do
+      validate_format(changeset, :pincode, ~r/^\d{5}$/, message: "must be five digits")
+    else
+      validate_format(changeset, :pincode, ~r/^\d{6}$/, message: "must be six digits")
+    end
+  end
+
+  defp saudi?(changeset),
+    do: get_field(changeset, :tax_regime) == "vat" and get_field(changeset, :vat_country) == "SA"
+
+  # A business still on its tax country's zone moves to the new country's zone
+  # with it. A zone the owner picked by hand is kept.
+  defp follow_country_timezone(changeset) do
+    previous = default_timezone(changeset.data)
+
+    current =
+      default_timezone(%{
+        tax_regime: get_field(changeset, :tax_regime),
+        vat_country: get_field(changeset, :vat_country)
+      })
+
+    if current && current != previous && get_field(changeset, :timezone) == previous,
+      do: put_change(changeset, :timezone, current),
+      else: changeset
+  end
+
   # A VAT business needs its country; its VAT number is optional but must fit it.
   defp validate_vat(changeset) do
     if get_field(changeset, :tax_regime) == "vat" do
@@ -469,6 +611,19 @@ defmodule QuantumBilling.Settings.Organization do
       |> Tax.validate_tax_number(:vat_number, country)
     else
       changeset
+    end
+  end
+
+  # Three-decimal currencies (KWD, BHD, OMR) bill under VAT only: GST
+  # e-invoices, e-way bills and returns are in rupees and paise.
+  defp validate_currency_regime(changeset, field) do
+    code = QuantumBilling.Currency.code_from_label(get_field(changeset, :currency))
+
+    cond do
+      not QuantumBilling.Currency.vat_only?(code) -> changeset
+      get_field(changeset, :tax_regime) == "vat" -> changeset
+      field == :currency -> add_error(changeset, :currency, "#{code} needs the VAT tax regime")
+      true -> add_error(changeset, :tax_regime, "must be VAT while the business bills in #{code}")
     end
   end
 
@@ -512,8 +667,73 @@ defmodule QuantumBilling.Settings.Organization do
     }
   end
 
+  @doc "Whether the business charges Saudi VAT, and so issues ZATCA invoices."
+  def saudi_vat?(organization), do: vat?(organization) and organization.vat_country == "SA"
+
+  @doc """
+  The Saudi e-invoicing fields a new invoice snapshots from the business: the
+  Arabic name and address, and the VAT country. The country is kept only for
+  a VAT business.
+  """
+  def zatca_snapshot(organization) do
+    %{
+      company_name_ar: organization.company_name_ar,
+      company_address_ar: organization.address_ar,
+      company_vat_country: if(vat?(organization), do: organization.vat_country)
+    }
+  end
+
+  @payee @bank ++ ~w(upi_vpa upi_payee_name)a
+
+  @doc "The fields that decide where customers pay: the bank details and the UPI ID."
+  def payee_fields, do: @payee
+
+  @doc """
+  The payee details a new invoice snapshots from the business, with string
+  keys as they come back from the database.
+  """
+  def payee_snapshot(organization) do
+    Map.new(@payee, &{Atom.to_string(&1), Map.get(organization, &1)})
+  end
+
+  @doc """
+  `organization` with the payee details `invoice` was issued with, so a later
+  change in Settings can't change where an invoice already sent asks to be
+  paid. An invoice without a snapshot (a quotation) takes the current details.
+  """
+  def with_payee(%__MODULE__{} = organization, %{payee_snapshot: %{} = snapshot}) do
+    Enum.reduce(@payee, organization, fn field, acc ->
+      Map.put(acc, field, Map.get(snapshot, Atom.to_string(field)))
+    end)
+  end
+
+  def with_payee(organization, _invoice), do: organization
+
   def date_formats, do: @date_formats
-  def timezones, do: @timezones
+
+  @doc """
+  The time zones on offer as `{label, zone}` for a select, India first, then by
+  country name.
+  """
+  def timezones do
+    country_zones = Enum.map(@country_timezones, fn {country, zone} -> {zone, country} end)
+
+    (country_zones ++ Map.to_list(@island_timezones))
+    |> Enum.map(fn {zone, country} -> {"#{country_label(country)} (#{zone})", zone} end)
+    |> Enum.sort_by(fn {label, zone} -> {zone != "Asia/Kolkata", label} end)
+  end
+
+  defp country_label("IN"), do: "India"
+  defp country_label(code), do: Tax.country_name(code)
+
+  @doc """
+  The zone a business starts on for its tax country: `Asia/Kolkata` for GST,
+  the country's zone for VAT, nil while a VAT business has no country.
+  """
+  def default_timezone(%{tax_regime: "vat", vat_country: country}),
+    do: Map.get(@country_timezones, country)
+
+  def default_timezone(_organization), do: Map.fetch!(@country_timezones, "IN")
   def languages, do: @languages
   def rows_per_page_options, do: @rows_per_page
 end

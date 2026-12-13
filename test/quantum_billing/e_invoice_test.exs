@@ -106,6 +106,29 @@ defmodule QuantumBilling.EInvoiceTest do
 
   defp flatten(_other), do: []
 
+  # Three lines of 555.61 at 18%: each half rounds on its own to 50.00.
+  defp three_lines(attrs \\ %{}) do
+    line = %{
+      "description" => "Design retainer",
+      "hsn_sac" => "998311",
+      "quantity" => "1",
+      "unit" => "Nos",
+      "rate" => "555.61",
+      "tax_rate" => "18"
+    }
+
+    invoice(Map.put(attrs, "items", %{"0" => line, "1" => line, "2" => line}))
+  end
+
+  defp item_nodes(tree) do
+    {_name, _attrs, children} = at(tree, ["ItemList"])
+    for {"Item", _attrs, _kids} = item <- children, do: item
+  end
+
+  defp sum(items, field) do
+    items |> Enum.map(&Decimal.new(text(&1, [field]))) |> Enum.reduce(&Decimal.add/2)
+  end
+
   describe "the document" do
     test "carries the schema's own shape" do
       tree = tree(invoice())
@@ -143,6 +166,53 @@ defmodule QuantumBilling.EInvoiceTest do
   end
 
   describe "the parties" do
+    test "odd-paisa item totals agree with stored invoice heads" do
+      invoice = invoice(%{}, %{"quantity" => "1", "rate" => "555.61", "tax_rate" => "18"})
+      parsed = tree(invoice)
+      assert text(parsed, ["ItemList", "Item", "CgstAmt"]) == "50.00"
+      assert text(parsed, ["ItemList", "Item", "SgstAmt"]) == "50.00"
+      assert text(parsed, ["ItemList", "Item", "TotItemVal"]) == "655.61"
+      assert text(parsed, ["ValDtls", "CgstVal"]) == "50.00"
+
+      old = Repo.update!(Ecto.Changeset.change(invoice, sgst_amount: 5_001))
+      parsed = tree(old)
+      assert text(parsed, ["ItemList", "Item", "SgstAmt"]) == "50.01"
+      assert text(parsed, ["ItemList", "Item", "TotItemVal"]) == "655.62"
+      assert text(parsed, ["ValDtls", "SgstVal"]) == "50.01"
+    end
+
+    test "every line splits evenly and the lines add up to the invoice" do
+      parsed = tree(three_lines())
+      items = item_nodes(parsed)
+
+      assert length(items) == 3
+
+      for item <- items do
+        assert text(item, ["CgstAmt"]) == "50.00"
+        assert text(item, ["SgstAmt"]) == "50.00"
+      end
+
+      assert Decimal.equal?(sum(items, "CgstAmt"), text(parsed, ["ValDtls", "CgstVal"]))
+      assert Decimal.equal?(sum(items, "SgstAmt"), text(parsed, ["ValDtls", "SgstVal"]))
+    end
+
+    # Saved before each half was rounded on its own: 300.03 halved into
+    # 150.01 and 150.02.
+    test "an older invoice's rounding paise go on its last line" do
+      old =
+        Repo.update!(
+          Ecto.Changeset.change(three_lines(), cgst_amount: 15_001, sgst_amount: 15_002)
+        )
+
+      parsed = tree(old)
+      items = item_nodes(parsed)
+
+      assert Enum.map(items, &text(&1, ["CgstAmt"])) == ["50.00", "50.00", "50.01"]
+      assert Enum.map(items, &text(&1, ["SgstAmt"])) == ["50.00", "50.00", "50.02"]
+      assert Decimal.equal?(sum(items, "CgstAmt"), text(parsed, ["ValDtls", "CgstVal"]))
+      assert Decimal.equal?(sum(items, "SgstAmt"), text(parsed, ["ValDtls", "SgstVal"]))
+    end
+
     test "a buyer with a GSTIN is B2B and carries it" do
       tree = tree(invoice())
 
@@ -150,13 +220,25 @@ defmodule QuantumBilling.EInvoiceTest do
       assert text(tree, ["BuyerDtls", "Gstin"]) == "27AAACN1234C1ZP"
     end
 
-    # An unregistered buyer is a legitimate supply, not an error — but the
-    # element must be absent rather than empty.
-    test "a buyer without a GSTIN is B2C and the element is omitted" do
-      tree = tree(invoice(%{"client_gstin" => nil}))
+    test "domestic consumers cannot request an IRN" do
+      invoice = invoice(%{"client_gstin" => nil})
+      assert {:error, problems} = EInvoice.xml_for(invoice)
+      assert Enum.any?(problems, &String.contains?(&1, "B2C"))
+      assert {:error, {:einvoice_ineligible, message}} = Invoices.queue_einvoice(invoice)
+      assert message =~ "B2C"
+    end
 
-      assert text(tree, ["TranDtls", "SupTyp"]) == "B2C"
-      refute "Gstin" in names(at(tree, ["BuyerDtls"]))
+    # Exports do need an IRN; calling one B2C would tell the user it needs none.
+    test "an export without a GSTIN is refused as unsupported, not as B2C" do
+      for attrs <- [%{"invoice_type" => "Export Invoice"}, %{"export_type" => "EXPORT_WITH_PAY"}] do
+        invoice = invoice(Map.put(attrs, "client_gstin", nil))
+        assert {:error, problems} = EInvoice.xml_for(invoice)
+        assert Enum.any?(problems, &String.contains?(&1, "exports is not supported"))
+        refute Enum.any?(problems, &String.contains?(&1, "B2C"))
+
+        assert {:error, {:einvoice_ineligible, message}} = Invoices.queue_einvoice(invoice)
+        assert message =~ "exports is not supported"
+      end
     end
 
     test "the seller comes from the organisation, split into its parts" do
@@ -323,6 +405,15 @@ defmodule QuantumBilling.EInvoiceTest do
       assert Enum.any?(problems, &(&1 =~ "PIN code" and &1 =~ "Settings"))
     end
 
+    # More than a paisa a line is not rounding; hiding it on the last line
+    # would send a wrong line to the IRP.
+    test "lines whose tax does not add up to the invoice's" do
+      wrong = Repo.update!(Ecto.Changeset.change(three_lines(), sgst_amount: 25_000))
+
+      assert {:error, problems} = EInvoice.xml_for(wrong)
+      assert Enum.any?(problems, &(&1 =~ "does not add up"))
+    end
+
     test "a missing client city" do
       assert {:error, problems} = EInvoice.xml_for(invoice(%{"client_city" => nil}))
       assert Enum.any?(problems, &(&1 =~ "client's city"))
@@ -338,6 +429,63 @@ defmodule QuantumBilling.EInvoiceTest do
 
       assert {:error, problems} = EInvoice.xml_for(invoice(%{}, %{"hsn_sac" => nil}))
       assert length(problems) >= 3
+    end
+  end
+
+  describe "the GSTIN a live IRN is requested under" do
+    test "is the one saved on the invoice, when Settings still holds it", %{
+      organization: organization
+    } do
+      assert {:ok, "27AABCA1234A1Z5"} = EInvoice.registration_gstin(invoice(), organization)
+    end
+
+    test "is refused when the invoice was issued without one", %{organization: organization} do
+      for gstin <- [nil, "", "NOT-A-GSTIN"] do
+        invoice = %{invoice() | company_gstin: gstin}
+        assert {:error, message} = EInvoice.registration_gstin(invoice, organization)
+        assert message =~ "issued without your GSTIN"
+      end
+    end
+
+    test "is refused when Settings now holds a different GSTIN", %{organization: organization} do
+      invoice = %{invoice() | company_gstin: "29AAACI4166L1ZB"}
+
+      assert {:error, message} = EInvoice.registration_gstin(invoice, organization)
+      assert message =~ "issued under GSTIN 29AAACI4166L1ZB"
+      assert message =~ "now 27AABCA1234A1Z5"
+    end
+  end
+
+  describe "requesting an IRN in live mode" do
+    setup do
+      saved = Map.new(~w(IRP_CLIENT_ID IRP_CLIENT_SECRET IRP_SANDBOX), &{&1, System.get_env(&1)})
+
+      on_exit(fn ->
+        Enum.each(saved, fn
+          {key, nil} -> System.delete_env(key)
+          {key, value} -> System.put_env(key, value)
+        end)
+      end)
+
+      System.put_env("IRP_CLIENT_ID", "id")
+      System.put_env("IRP_CLIENT_SECRET", "secret")
+      System.put_env("IRP_SANDBOX", "false")
+
+      Req.Test.stub(QuantumBilling.EInvoice.IRPClient, fn _conn ->
+        flunk("no request should reach the IRP")
+      end)
+
+      :ok
+    end
+
+    # Oban runs inline here, so a queued job would have run and marked the
+    # invoice "E-Invoice Failed"; an unchanged status means nothing was queued.
+    test "an invoice issued without a GSTIN is refused before anything is queued" do
+      invoice = Repo.update!(Ecto.Changeset.change(invoice(), company_gstin: nil))
+
+      assert {:error, {:einvoice_ineligible, message}} = Invoices.queue_einvoice(invoice)
+      assert message =~ "issued without your GSTIN"
+      assert Repo.reload!(invoice).status == invoice.status
     end
   end
 end

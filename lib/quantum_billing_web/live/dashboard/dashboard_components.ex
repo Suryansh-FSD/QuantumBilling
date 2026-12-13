@@ -8,6 +8,7 @@ defmodule QuantumBillingWeb.DashboardComponents do
   import QuantumBillingWeb.SharedComponents, only: [card: 1]
 
   @doc "Renders a stat card: icon badge, label, value and an optional trend line (`delta_text`)."
+  attr :id, :string, default: nil
   attr :label, :string, required: true
   attr :value, :string, required: true
   attr :icon, :string, required: true
@@ -27,7 +28,7 @@ defmodule QuantumBillingWeb.DashboardComponents do
 
   def stat_card(assigns) do
     ~H"""
-    <.card>
+    <.card id={@id}>
       <div class={[
         "mb-2.5 flex size-7 items-center justify-center rounded-field",
         @icon_class || tone_class(@tone)
@@ -335,7 +336,8 @@ defmodule QuantumBillingWeb.DashboardComponents do
   def money_axis_label(minor, currency \\ "INR") do
     symbol = QuantumBillingWeb.Format.currency_symbol(currency)
     symbol = if QuantumBilling.Currency.letter_symbol?(currency), do: symbol <> " ", else: symbol
-    symbol <> axis_label(minor / 100, QuantumBilling.Currency.get(currency).grouping)
+    major = minor / QuantumBilling.Currency.unit(currency)
+    symbol <> axis_label(major, QuantumBilling.Currency.get(currency).grouping)
   end
 
   defp axis_label(major, :indian) when major >= 10_000_000, do: short(major / 10_000_000) <> "Cr"

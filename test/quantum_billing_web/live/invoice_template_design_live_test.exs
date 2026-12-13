@@ -310,7 +310,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
       render_upload(file, "letterhead.png")
 
       path = saved(template).page.background
-      on_exit(fn -> QuantumBilling.Uploads.delete(path) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       assert QuantumBilling.DesignAssets.owned?(path)
       assert has_element?(view, "#remove-background")
@@ -365,7 +365,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
 
       upload_logo(view)
       path = logo_path()
-      on_exit(fn -> QuantumBilling.Uploads.delete(path) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       assert QuantumBilling.DesignAssets.path?(path)
       assert has_element?(view, "#current-logo img[src^='data:image/png;base64,']")
@@ -390,7 +390,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
       {:ok, view, _html} = open(conn, template)
       upload_logo(view)
       path = logo_path()
-      on_exit(fn -> QuantumBilling.Uploads.delete(path) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       assert [:logo | _rest] = types(saved(template))
     end
@@ -407,7 +407,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
       {:ok, view, _html} = open(conn, template)
       upload_letterhead(view)
       path = saved(template).page.background
-      on_exit(fn -> QuantumBilling.Uploads.delete(path) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       assert has_element?(view, "#current-letterhead[src^='data:image/png;base64,']")
     end
@@ -419,7 +419,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
       {:ok, view, _html} = open(conn, template)
       upload_letterhead(view)
       path = saved(template).page.background
-      on_exit(fn -> QuantumBilling.Uploads.delete(path) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       view |> element("#use-background-as-logo") |> render_click()
 
@@ -455,7 +455,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
       render_upload(file, "stamp.png")
 
       [image] = Enum.filter(saved(template).blocks, &(&1.type == :image))
-      on_exit(fn -> QuantumBilling.Uploads.delete(image.opts.path) end)
+      QuantumBilling.DataCase.remove_upload_on_exit(image.opts.path)
 
       assert QuantumBilling.DesignAssets.owned?(image.opts.path)
     end

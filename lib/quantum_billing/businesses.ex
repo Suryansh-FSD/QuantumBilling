@@ -41,6 +41,11 @@ defmodule QuantumBilling.Businesses do
     Repo.all(from b in Business, where: is_nil(b.archived_at), order_by: [asc: b.id])
   end
 
+  @doc "Every business, archived ones included, oldest first."
+  def list_all do
+    Repo.all(from b in Business, order_by: [asc: b.id])
+  end
+
   @doc "The businesses `user` belongs to, oldest first, with their memberships."
   def list_for_user(%User{id: user_id}) do
     Repo.all(

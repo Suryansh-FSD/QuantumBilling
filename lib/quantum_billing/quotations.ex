@@ -25,6 +25,7 @@ defmodule QuantumBilling.Quotations do
   alias QuantumBilling.Audit
   alias QuantumBilling.Compliance
   alias QuantumBilling.CustomFields
+  alias QuantumBilling.Events
   alias QuantumBilling.Invoices
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Invoices.InvoiceItem
@@ -207,11 +208,6 @@ defmodule QuantumBilling.Quotations do
     quotation |> Quotation.token_changeset() |> Repo.update()
   end
 
-  @doc "As `get_quotation/1`, but raises when missing."
-  def get_quotation!(id) do
-    get_quotation(id) || raise Ecto.NoResultsError, queryable: Quotation
-  end
-
   defp with_assocs(nil), do: nil
 
   defp with_assocs(%Quotation{} = quotation) do
@@ -288,53 +284,80 @@ defmodule QuantumBilling.Quotations do
 
   @doc """
   Updates a Draft or Sent quotation; an Accepted or Declined one is locked
-  (`{:error, :locked}`). The number and company block never change; the
-  design is re-taken from the form.
+  (`{:error, :locked}`). The submitted revision must still be current, and the
+  number and company block never change.
   """
   def update_quotation(actor, %Quotation{} = quotation, attrs) do
-    if Quotation.editable?(quotation) do
-      trusted = attrs |> Invoices.resolve_template() |> Invoices.layout_snapshot()
+    trusted = attrs |> Invoices.resolve_template() |> Invoices.layout_snapshot()
 
-      quotation
-      |> Repo.preload(:items)
-      |> Quotation.changeset(attrs, trusted)
-      |> Repo.update()
-      |> case do
-        {:ok, quotation} ->
-          audit(:update_quotation, quotation, actor)
-          Webhooks.publish("quotation.updated", quotation.id)
-          {:ok, with_assocs(quotation)}
+    Repo.transaction(fn ->
+      current =
+        Repo.one(from q in Quotation.kept(), where: q.id == ^quotation.id, lock: "FOR UPDATE")
 
-        {:error, changeset} ->
-          {:error, changeset}
+      cond do
+        is_nil(current) ->
+          Repo.rollback(:not_found)
+
+        current.revision != quotation.revision ->
+          Repo.rollback(:stale_revision)
+
+        not Quotation.editable?(current) ->
+          Repo.rollback(:locked)
+
+        true ->
+          current
+          |> Repo.preload(:items)
+          |> Quotation.changeset(attrs, trusted)
+          |> Ecto.Changeset.put_change(:revision, current.revision + 1)
+          |> Repo.update()
+          |> case do
+            {:ok, updated} -> updated
+            {:error, changeset} -> Repo.rollback(changeset)
+          end
       end
-    else
-      {:error, :locked}
+    end)
+    |> case do
+      {:ok, updated} ->
+        audit(:update_quotation, updated, actor, %{revision: updated.revision})
+        Webhooks.publish("quotation.updated", updated.id)
+        broadcast_quotation_changed(updated)
+        {:ok, with_assocs(updated)}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
   @doc "Draft → Sent. An expired draft needs a later `valid_until` first."
   def mark_sent(actor, %Quotation{} = quotation) do
-    transition(actor, quotation, "Sent", :quotation_sent, fn q ->
+    transition(actor, quotation, quotation.revision, "Sent", :quotation_sent, fn q ->
       q.status == "Draft" and not expired?(q)
     end)
   end
 
   @doc "Draft or Sent → Accepted. An expired quotation needs a later `valid_until` first."
   def accept(actor, %Quotation{} = quotation) do
-    transition(actor, quotation, "Accepted", :quotation_accepted, fn q ->
+    accept(actor, quotation, quotation.revision)
+  end
+
+  def accept(actor, %Quotation{} = quotation, expected_revision) do
+    transition(actor, quotation, expected_revision, "Accepted", :quotation_accepted, fn q ->
       q.status in ["Draft", "Sent"] and not expired?(q)
     end)
   end
 
   @doc "Draft or Sent (expired or not) → Declined."
   def decline(actor, %Quotation{} = quotation) do
-    transition(actor, quotation, "Declined", :quotation_declined, fn q ->
+    decline(actor, quotation, quotation.revision)
+  end
+
+  def decline(actor, %Quotation{} = quotation, expected_revision) do
+    transition(actor, quotation, expected_revision, "Declined", :quotation_declined, fn q ->
       q.status in ["Draft", "Sent"]
     end)
   end
 
-  defp transition(actor, quotation, status, action, allowed?) do
+  defp transition(actor, quotation, expected_revision, status, action, allowed?) do
     # Re-read under a lock: the page may be showing a stale status, or it was binned.
     Repo.transaction(fn ->
       current =
@@ -344,8 +367,16 @@ defmodule QuantumBilling.Quotations do
         is_nil(current) ->
           Repo.rollback(:not_found)
 
+        current.revision != expected_revision ->
+          Repo.rollback(:stale_revision)
+
         allowed?.(current) ->
-          case current |> Quotation.status_changeset(status) |> Repo.update() do
+          changeset =
+            if status == "Accepted",
+              do: Quotation.accepted_changeset(current),
+              else: Quotation.status_changeset(current, status)
+
+          case Repo.update(changeset) do
             {:ok, updated} -> updated
             {:error, changeset} -> Repo.rollback(changeset)
           end
@@ -356,8 +387,9 @@ defmodule QuantumBilling.Quotations do
     end)
     |> case do
       {:ok, updated} ->
-        audit(action, updated, actor)
-        publish_status(status, updated.id)
+        audit(action, updated, actor, acceptance_audit_details(updated))
+        publish_status(status, updated)
+        broadcast_quotation_changed(updated)
         {:ok, with_assocs(updated)}
 
       {:error, reason} ->
@@ -366,9 +398,36 @@ defmodule QuantumBilling.Quotations do
   end
 
   # Spelled out, so a search for an event type finds where it is published.
-  defp publish_status("Sent", id), do: Webhooks.publish("quotation.sent", id)
-  defp publish_status("Accepted", id), do: Webhooks.publish("quotation.accepted", id)
-  defp publish_status("Declined", id), do: Webhooks.publish("quotation.declined", id)
+  defp publish_status("Sent", quotation), do: Webhooks.publish("quotation.sent", quotation.id)
+
+  defp publish_status("Accepted", quotation) do
+    Webhooks.publish("quotation.accepted", quotation.id, %{
+      "quotation_id" => quotation.id,
+      "accepted_revision" => quotation.accepted_revision,
+      "accepted_total" => quotation.accepted_total,
+      "currency" => quotation.currency
+    })
+  end
+
+  defp publish_status("Declined", quotation),
+    do: Webhooks.publish("quotation.declined", quotation.id)
+
+  defp acceptance_audit_details(%Quotation{status: "Accepted"} = quotation) do
+    %{
+      accepted_revision: quotation.accepted_revision,
+      accepted_total: quotation.accepted_total,
+      currency: quotation.currency
+    }
+  end
+
+  defp acceptance_audit_details(_quotation), do: %{}
+
+  defp broadcast_quotation_changed(%Quotation{} = quotation) do
+    Events.broadcast(
+      Events.quotation_topic(quotation.id),
+      {:quotation_changed, quotation.id, quotation.revision, quotation.status}
+    )
+  end
 
   @doc "Whether `quotation` reads as Expired today."
   def expired?(quotation), do: Quotation.effective_status(quotation, today()) == "Expired"
@@ -384,19 +443,20 @@ defmodule QuantumBilling.Quotations do
          {:ok, delivery} <- QuotationNotifier.deliver_async(recipient, quotation) do
       audit(:email_quotation, quotation, actor, %{to: delivery.to_email})
 
-      quotation =
-        case quotation.status do
-          "Draft" ->
-            case mark_sent(actor, quotation) do
-              {:ok, sent} -> sent
-              {:error, _reason} -> with_assocs(quotation)
-            end
+      case quotation.status do
+        "Draft" ->
+          case mark_sent(actor, quotation) do
+            {:ok, sent} ->
+              {:ok, with_assocs(sent), delivery}
 
-          _other ->
-            with_assocs(quotation)
-        end
+            {:error, reason} ->
+              current = get_quotation(quotation.id) || with_assocs(quotation)
+              {:error, {:sent_transition_failed, current, delivery, reason}}
+          end
 
-      {:ok, quotation, delivery}
+        _other ->
+          {:ok, with_assocs(quotation), delivery}
+      end
     end
   end
 
@@ -462,6 +522,16 @@ defmodule QuantumBilling.Quotations do
 
   def convertible?(%Quotation{}), do: false
 
+  @doc "The accepted and invoice totals when a conversion would change the amount or currency."
+  def conversion_total_change(nil, %Invoice{}), do: nil
+
+  def conversion_total_change(%Quotation{} = quotation, %Invoice{} = invoice) do
+    accepted = {quotation.accepted_total || quotation.grand_total, quotation.currency}
+    proposed = {invoice.grand_total, invoice.currency}
+
+    if accepted != proposed, do: %{accepted: accepted, proposed: proposed}
+  end
+
   @doc """
   The new-invoice form's params for converting `quotation`: client, place of
   supply, currency, design, remarks, terms and lines. Dates come from the
@@ -469,7 +539,8 @@ defmodule QuantumBilling.Quotations do
   """
   def invoice_params(%Quotation{} = quotation) do
     quotation = Repo.preload(quotation, :items)
-    item_carry = carry_fn("quotation_item", "invoice_item")
+    currency = quotation.currency
+    item_carry = carry_fn("quotation_item", "invoice_item", currency)
 
     %{
       "client_id" => (quotation.client_id && to_string(quotation.client_id)) || "",
@@ -492,18 +563,18 @@ defmodule QuantumBilling.Quotations do
         |> Enum.sort_by(& &1.position)
         |> Enum.with_index()
         |> Map.new(fn {item, index} ->
-          {to_string(index), item |> item_params(index) |> put_custom(item_carry, item)}
+          {to_string(index), item |> item_params(index, currency) |> put_custom(item_carry, item)}
         end)
     }
     |> maybe_put("template_id", quotation.template_id)
-    |> put_custom(carry_fn("quotation", "invoice"), quotation)
+    |> put_custom(carry_fn("quotation", "invoice", currency), quotation)
   end
 
   # Values of fields the invoice shares by key and type; the rest stay on the quotation.
-  defp carry_fn(from_object, to_object) do
+  defp carry_fn(from_object, to_object, currency) do
     from = CustomFields.active_definitions(from_object)
     to = if from == [], do: [], else: CustomFields.active_definitions(to_object)
-    &CustomFields.carry_over(&1, from, to)
+    &CustomFields.carry_over(&1, from, to, currency)
   end
 
   defp put_custom(params, carry, %{custom_fields: values}) do
@@ -513,13 +584,13 @@ defmodule QuantumBilling.Quotations do
     end
   end
 
-  defp item_params(%QuotationItem{} = item, index) do
+  defp item_params(%QuotationItem{} = item, index, currency) do
     %{
       "description" => item.description,
       "hsn_sac" => item.hsn_sac,
       "quantity" => Decimal.to_string(item.quantity, :normal),
       "unit" => item.unit,
-      "rate" => Money.to_input(item.rate),
+      "rate" => Money.to_input(item.rate, currency),
       "tax_rate" => to_string(item.tax_rate),
       "position" => to_string(index)
     }
@@ -570,6 +641,10 @@ defmodule QuantumBilling.Quotations do
       sgst_amount: quotation.sgst_amount,
       igst_amount: quotation.igst_amount,
       cess_amount: quotation.cess_amount,
+      rc_cgst_amount: quotation.rc_cgst_amount,
+      rc_sgst_amount: quotation.rc_sgst_amount,
+      rc_igst_amount: quotation.rc_igst_amount,
+      rc_cess_amount: quotation.rc_cess_amount,
       vat_amount: quotation.vat_amount,
       tax_breakdown: quotation.tax_breakdown,
       round_off: quotation.round_off,

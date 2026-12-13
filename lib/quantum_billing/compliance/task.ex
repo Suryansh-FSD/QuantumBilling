@@ -35,6 +35,7 @@ defmodule QuantumBilling.Compliance.Task do
     field :reminded_at, :utc_datetime
     field :custom_category, :string
     field :repeat, :string, default: "none"
+    field :repeat_scheduled_at, :utc_datetime
     field :private, :boolean, default: false
     field :remind_at, :time
     field :email_reminder, :boolean, default: false

@@ -91,6 +91,7 @@ validation errors. Error responses never repeat the values you sent.
 | 409 | `idempotency_in_progress` | The first request with this key has not finished |
 | 409 | `already_paid`, `cancelled`, `already_cancelled`, `paid`, `credited`, `irn_registered`, `live_e_way_bill` | The action conflicts with the invoice's state; see the action below |
 | 409 | `gst_only` | An India GST feature (IRP e-invoice) asked of a VAT business or a VAT invoice |
+| 409 | `einvoice_not_applicable` | An IRP e-invoice asked of an invoice without a client GSTIN: a domestic B2C supply, which needs none, or an export, which is not supported yet |
 | 422 | `validation_failed` | The body was rejected; see `fields` |
 | 422 | `idempotency_mismatch` | The key was already used for a different request |
 | 429 | `rate_limited` | Too many requests; wait `retry-after` seconds |
@@ -162,8 +163,18 @@ the business later switches. Write bodies follow the business's current regime:
 | | GST business | VAT business |
 |---|---|---|
 | Line tax | `tax_rate`: a GST slab (0, 5, 12, 18, 28) | `tax_rate_id`: an active VAT rate's id; left out, the business's default rate |
-| Invoice | `place_of_supply` required | `place_of_supply` optional; `reverse_charge` (boolean) accepted |
-| Refused | `tax_rate_id`, `reverse_charge` — "is for VAT invoices; this business charges GST" | `tax_rate` — "is for GST invoices; a VAT line takes tax_rate_id" |
+| Invoice | `place_of_supply` required; `reverse_charge` (boolean) accepted, and then the client needs a GSTIN | `place_of_supply` optional; `reverse_charge` (boolean) accepted |
+| Refused | `tax_rate_id` — "is for VAT invoices; this business charges GST" | `tax_rate` — "is for GST invoices; a VAT line takes tax_rate_id" |
+
+**Reverse charge under GST** (CGST Act section 9(3), IGST Act section 5(3)):
+the recipient pays the tax to the government, so the invoice charges none.
+`amounts.cgst`, `sgst`, `igst` and `cess` are 0 and `grand_total` is the
+taxable value plus round-off. Payment links apply any notes to that total. The tax
+the recipient pays is in `amounts.rc_cgst`, `rc_sgst`, `rc_igst` and `rc_cess`;
+the document prints it with the Rule 46(p) note "Tax payable on reverse charge
+basis: Yes", and GSTR-1 and the e-invoice report it with the reverse-charge
+flag. A client without a GSTIN is refused with `client_gstin` "is required for
+a reverse-charge invoice". `rc_*` are 0 on every other invoice.
 
 The rates and their ids are managed by owners in the application; the API
 reads the rate a line used but does not list or change rates. IRP e-invoicing
@@ -184,7 +195,7 @@ from the object; sending `null`, `""` or `[]` is the same as leaving it out.
 |---|---|
 | `text`, `long_text`, `email`, `phone`, `url` | String (up to 500 characters; 5,000 for `long_text`) |
 | `number` | Decimal string, e.g. `"12.5"` |
-| `money` | Integer minor units, like every amount (`125050` is 1,250.50) |
+| `money` | Integer minor units of the record's currency, like every amount (`125050` is 1,250.50; in KWD, BHD or OMR it is 125.050) |
 | `date` | `"YYYY-MM-DD"` |
 | `boolean` | `true` / `false` |
 | `select` | The choice's id |
@@ -218,7 +229,8 @@ The calling key's `name`, `prefix`, `scopes`, `expires_at` and `created_at`.
   "client": {"id": 7, "name": "Northwind Traders", "gstin": "27…", "tax_number": null,
              "state": "Maharashtra (27)"},
   "amounts": {"taxable_value": 10000, "cgst": 900, "sgst": 900, "igst": 0, "cess": 0,
-              "vat": 0, "round_off": 0, "grand_total": 11800},
+              "vat": 0, "rc_cgst": 0, "rc_sgst": 0, "rc_igst": 0, "rc_cess": 0,
+              "round_off": 0, "grand_total": 11800},
   "e_invoice": {"irn": null, "ack_number": null, "ack_date": null, "mode": null},
   "remarks": null, "terms": null, "custom_fields": {"po_number": "PO 1182"},
   "created_at": "…", "updated_at": "…"
@@ -227,9 +239,12 @@ The calling key's `name`, `prefix`, `scopes`, `expires_at` and `created_at`.
 
 **Every amount is an integer number of minor units of the invoice's
 `currency`** — paise for INR (₹1 = 100 paise), fils for AED, pence for GBP — in
-responses and in requests alike. `11800` above is ₹118.00. Integers, so nothing
-is lost to floating-point rounding on a tax figure. The API never converts
-between currencies.
+responses and in requests alike. `11800` above is ₹118.00. KWD, BHD and OMR
+have three decimals, so 1 dinar or rial is 1000 fils or baisa and `11800` is
+11.800. Every invoice, quotation, credit note and client carries `currency_exponent`,
+the number of decimal places (2, or 3 for those three), so a client never has
+to know the table. Integers, so nothing is lost to floating-point rounding on a
+tax figure. The API never converts between currencies.
 
 A VAT invoice has no CGST/SGST/IGST split. Its VAT is in `amounts.vat`, with
 one `tax_breakdown` row per rate (`rate_bp` is basis points: 500 = 5%), and the
@@ -243,14 +258,15 @@ client's VAT number in `client.tax_number`:
     {"name": "Zero-rated", "category": "zero", "rate_bp": 0, "taxable": 10000, "tax": 0}
   ],
   "amounts": {"taxable_value": 34998, "cgst": 0, "sgst": 0, "igst": 0, "cess": 0,
-              "vat": 1250, "round_off": 0, "grand_total": 36248}
+              "vat": 1250, "rc_cgst": 0, "rc_sgst": 0, "rc_igst": 0, "rc_cess": 0,
+              "round_off": 0, "grand_total": 36248}
 }
 ```
 
 `GET /invoices/:id` adds `items` (`position`, `description`, `hsn_sac`,
 `quantity`, `unit`, `rate`, `tax_rate`, `tax_rate_id`, `tax_rate_bp`,
 `tax_category`, `tax_name`, `amount`, `custom_fields`). `quantity` is a decimal
-sent as a string (`"2.5"`); `rate` and `amount` are minor units. A GST line has
+sent as a string (`"2.5"`); `rate` and `amount` are minor units of the invoice's currency. A GST line has
 its slab in `tax_rate`. A VAT line has `tax_rate` 0 and keeps the rate's name,
 category and basis points as they were when it was saved, so editing the rate
 later doesn't change it. `payment_url` is added only
@@ -290,8 +306,8 @@ line a `tax_rate_id` (or none, for the default rate):
 
 Required: `client_id`, `invoice_date`, 1–200 `items` each with a
 `description`, and, for a GST business, `place_of_supply`. `rate` is minor
-units of the business currency (`500000` is ₹5,000.00) and must be a whole
-number; `quantity` may be a number or a decimal string. A VAT rate that is
+units of the business currency (`500000` is ₹5,000.00, or 500.000 in a KWD
+business) and must be a whole number; `quantity` may be a number or a decimal string. A VAT rate that is
 archived or unknown is refused as `{"items": [{"tax_rate_id": ["…"]}]}`. See
 [Tax regimes](#tax-regimes) and [Custom fields](#custom-fields). The invoice
 is created as a **Draft**, in the business currency.
@@ -307,7 +323,11 @@ shows it.
 `id`, `type`, `name`, `display_name`, `legal_name`, `gstin`, `pan`,
 `tax_number`, `country`, `business_type`, `category`, `email`, `phone`,
 `billing_address`, `shipping_address` (each `{line1, line2, city, state, pin}`),
-`payment_terms_days`, `status`, `custom_fields`, `created_at`, `updated_at`.
+`payment_terms_days`, `status`, `currency`, `currency_exponent`,
+`custom_fields`, `created_at`, `updated_at`.
+
+`currency` is the business currency and `currency_exponent` its decimal places:
+a money custom field is minor units of that currency.
 
 `tax_number` is the client's VAT number and `country` its ISO-2 country code
 (`IN` by default), used by VAT businesses in place of `gstin` and `pan`.
@@ -341,7 +361,7 @@ accounting system has matched, for example. Needs `invoices:payments`.
 {"reference": "NEFT-HDFC-0042", "amount": 1180000}
 ```
 
-`amount` is paise and must cover the invoice's `grand_total`; partial payments
+`amount` is minor units of the invoice's currency and must cover the invoice balance after credit and debit notes; partial payments
 are refused (422) rather than recorded as paid in full. The invoice becomes
 **Paid**, the customer gets a receipt, and `invoice.paid` is sent to webhooks,
 exactly as for a gateway payment. 409 `already_paid`, `cancelled` or `credited`
@@ -370,7 +390,9 @@ Queues registration with the IRP; the body is `{}`. Answers **202**
 `{"data": {"status": "queued", …}}`, or 200 `already_registered`. Refused with
 409 `cancelled` for a cancelled invoice and `paid` for a paid one: registering
 would overwrite that status, and 409 `gst_only` when the business charges VAT
-or the invoice was raised under VAT. The outcome
+or the invoice was raised under VAT. An invoice without a client GSTIN is
+refused with 409 `einvoice_not_applicable`: a domestic B2C supply needs no IRN,
+and export e-invoicing is not supported yet. The outcome
 arrives as `invoice.e_invoice_generated` / `invoice.e_invoice_failed`, or by
 fetching the invoice: `e_invoice.irn` is set, and `e_invoice.mode` says `live`
 or `demo` (made by the sandbox, never filed with the government). Needs
@@ -383,7 +405,7 @@ or `demo` (made by the sandbox, never filed with the government). Needs
 ```
 
 `type` is `credit` or `debit`; amounts are minor units of the invoice's
-currency. A `grand_total` left out defaults to what can still be credited (for
+currency, which the note returns as `currency` and `currency_exponent`. A `grand_total` left out defaults to what can still be credited (for
 a debit note, the invoice's total), and a `subtotal` or `tax_total` left out is
 taken from the total in the invoice's own proportion. A credit note can be at
 most what is left to credit: the invoice's total plus its debit notes, less its
@@ -405,18 +427,31 @@ in the business's timezone; GSTR-1 reports the note in that date's month. A
 request is refused with `422` if the business's series would produce a number
 over 16 characters.
 
+### `GET /api/v1/credit-notes/:id/pdf`
+
+Download a credit or debit note with `credit_notes:read` and
+`Accept: application/pdf`. The PDF shows the note's date, status, reason,
+amounts, GST or VAT breakdown, reverse-charge details when applicable, and
+the original invoice reference. It includes the supplier's name, billing address
+and tax number and the recipient's billing name and tax number. The recipient's
+billing address is included only when the key also has `clients:read`. Email and
+phone are omitted. Missing notes and notes on invoices in the Bin return
+`404 not_found`. If the renderer cannot generate the PDF, the response is JSON
+with `503 pdf_unavailable`.
+
 ### `GET /api/v1/quotations` · `GET /api/v1/quotations/:id`
 
 ```json
 {
-  "id": 9, "number": "QT-0009", "status": "Sent",
+  "id": 9, "number": "QT-0009", "status": "Sent", "revision": 2,
   "quotation_date": "2026-11-20", "valid_until": "2026-12-20",
   "place_of_supply": "Maharashtra (27)", "currency": "INR",
   "tax_regime": "gst", "reverse_charge": false, "tax_breakdown": [],
   "client": {"id": 7, "name": "Northwind Traders", "gstin": "27…", "tax_number": null,
              "state": "Maharashtra (27)"},
   "amounts": {"taxable_value": 10000, "cgst": 900, "sgst": 900, "igst": 0, "cess": 0,
-              "vat": 0, "round_off": 0, "grand_total": 11800},
+              "vat": 0, "rc_cgst": 0, "rc_sgst": 0, "rc_igst": 0, "rc_cess": 0,
+              "round_off": 0, "grand_total": 11800},
   "invoice_id": null, "remarks": null, "terms": null, "custom_fields": {},
   "public_url": "https://…/q/acme/…",
   "created_at": "…", "updated_at": "…"
@@ -425,7 +460,8 @@ over 16 characters.
 
 `status` is Draft, Sent, Accepted or Declined, or **Expired** for a Draft or
 Sent quotation whose `valid_until` has passed in the business's timezone.
-`?status=` filters by any of the five; the list pages like invoices. `invoice_id`
+`?status=` filters by any of the five; the list pages like invoices. `revision`
+starts at 1 and goes up by one on every edit; accept and decline need it. `invoice_id`
 is the invoice the quotation was converted into. A single quotation also has
 `items`, shaped like invoice lines. `public_url` appears only for a key with
 `quotations:write`.
@@ -453,10 +489,20 @@ the email is queued; a Draft becomes Sent. An expired quotation is refused with
 
 ### `POST /api/v1/quotations/:id/accept` · `POST /api/v1/quotations/:id/decline`
 
-Empty body. A Draft or Sent quotation becomes Accepted or Declined. Any other
-status, or accepting an expired quotation, is refused with `409`
-`invalid_transition`. Converting into an invoice, editing and deleting are done
-in the application.
+Send the `revision` from the caller's last `GET` of the quotation:
+
+```json
+{"revision": 3}
+```
+
+The revision is required and must be a positive integer. A Draft or Sent
+quotation becomes Accepted or Declined. Any other status, or accepting an
+expired quotation, is refused with `409 invalid_transition`. If the supplied
+revision is no longer current — either before the request starts or before the
+locked transition — the API returns `409 stale_revision` without applying an
+answer to a different revision. A missing or invalid revision, or any unknown
+body field, is refused with `422 validation_failed`. Converting into an
+invoice, editing and deleting are done in the application.
 
 ## OpenAPI
 

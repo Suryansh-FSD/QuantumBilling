@@ -19,7 +19,7 @@ defmodule QuantumBillingWeb.ComplianceLive do
   alias QuantumBilling.Settings
 
   def mount(_params, _session, socket) do
-    today = Date.utc_today()
+    today = Compliance.local_date()
 
     {:ok,
      socket
@@ -260,13 +260,15 @@ defmodule QuantumBillingWeb.ComplianceLive do
   defp change_task(socket, id, action) do
     scope = socket.assigns.current_scope
 
-    case Compliance.get_task(scope, id) do
-      nil ->
+    with %Task{} = task <- Compliance.get_task(scope, id),
+         {:ok, _task} <- action.(scope, task) do
+      {:noreply, socket |> assign(:selected, nil) |> load_rows()}
+    else
+      missing when missing in [nil, {:error, :not_found}] ->
         {:noreply, task_gone(socket)}
 
-      task ->
-        {:ok, _task} = action.(scope, task)
-        {:noreply, socket |> assign(:selected, nil) |> load_rows()}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not update the task. Please try again.")}
     end
   end
 
@@ -423,11 +425,11 @@ defmodule QuantumBillingWeb.ComplianceLive do
         />
       </div>
 
-      <%!-- flex-1 so the two columns run to the bottom of the page instead of
-           stopping short of it; the calendar card takes up the slack on the right. --%>
-      <div class="mt-3 grid grid-cols-1 gap-3 lg:flex-1 lg:grid-cols-3">
-        <.card class="flex flex-col lg:col-span-2">
-          <div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <%!-- On large screens the grid takes the rest of the page and both columns
+           stretch to its bottom; the task list scrolls inside its card. --%>
+      <div id="compliance-panels" class="mt-3 grid grid-cols-1 gap-3 lg:flex-1 lg:grid-cols-3">
+        <.card id="compliance-tasks" class="flex flex-col lg:col-span-2">
+          <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <h2 class="text-sm font-semibold tracking-tight">Compliance Tasks</h2>
 
             <div class="dropdown dropdown-end">
@@ -465,11 +467,16 @@ defmodule QuantumBillingWeb.ComplianceLive do
           </div>
 
           <div :if={@selected} class="mt-4">
-            <.obligation_detail obligation={@selected} filing_form={@filing_form} />
+            <.obligation_detail obligation={@selected} filing_form={@filing_form} today={@today} />
           </div>
 
           <%!-- Separate empty states: no data at all vs. a filter that excluded everything. --%>
-          <div :if={@obligations == [] and Scope.vat?(@current_scope)} id="vat-compliance-empty">
+          <%!-- my-auto centres an empty state in the card's spare height. --%>
+          <div
+            :if={@obligations == [] and Scope.vat?(@current_scope)}
+            id="vat-compliance-empty"
+            class="lg:my-auto"
+          >
             <.empty_state
               icon="hero-shield-check"
               title="No tasks yet"
@@ -478,12 +485,14 @@ defmodule QuantumBillingWeb.ComplianceLive do
           </div>
           <.empty_state
             :if={@obligations == [] and not Scope.vat?(@current_scope)}
+            class="lg:my-auto"
             icon="hero-shield-check"
             title="No GST registration on file"
             description="Add your GSTIN under Settings › Organization and the filing calendar for your registration will be tracked here. You can add your own tasks and reminders at any time."
           />
           <.empty_state
             :if={@obligations != [] and @rows == []}
+            class="lg:my-auto"
             icon="hero-shield-check"
             title="Nothing matches these filters"
             description={
@@ -492,187 +501,199 @@ defmodule QuantumBillingWeb.ComplianceLive do
                 else: "Try another category or status."
             }
           />
-          <%!-- Scrolls inside an absolutely positioned flex-1 shell, so the rows fill the card's leftover height without growing it. --%>
-          <div :if={@rows != []} class="relative min-h-[26rem] flex-1">
-            <div class="absolute inset-0 overflow-y-auto overflow-x-auto">
-              <table class="w-full">
-                <thead class="sticky top-0 z-10 bg-base-100">
-                  <tr class={[
-                    table_head_class(),
-                    "[&>th]:sticky [&>th]:top-0 [&>th]:bg-base-100",
-                    "[&>th]:border-b [&>th]:border-base-300"
-                  ]}>
-                    <th class="pr-4 text-left">Compliance Type</th>
+          <%!-- Up to 32rem, then scrolls. On large screens it takes the card's spare
+               height instead; basis-0 keeps a long list from making the page taller.
+               `relative` keeps the rows' absolutely positioned sr-only labels inside this
+               scroll box; without it they sit at their place in the hidden rows and
+               stretch the page with blank space below the layout. --%>
+          <div
+            :if={@rows != []}
+            id="compliance-tasks-table"
+            class="relative mt-4 max-h-128 overflow-y-auto overflow-x-auto lg:max-h-none lg:min-h-64 lg:grow lg:basis-0"
+          >
+            <table class="w-full">
+              <thead class="sticky top-0 z-10 bg-base-100">
+                <tr class={[
+                  table_head_class(),
+                  "[&>th]:sticky [&>th]:top-0 [&>th]:bg-base-100",
+                  "[&>th]:border-b [&>th]:border-base-300"
+                ]}>
+                  <th class="w-2/5 min-w-[14rem] pr-4 text-left">Compliance Type</th>
 
-                    <th class="pr-4 text-left">Period</th>
+                  <th class="w-[8rem] whitespace-nowrap pr-4 text-left">Period</th>
 
-                    <th class="pr-4 text-left">Due Date</th>
+                  <th class="w-[8rem] whitespace-nowrap pr-4 text-left">Due Date</th>
 
-                    <th class="pr-4 text-left">Status</th>
+                  <th class="w-[7rem] pr-4 text-left">Status</th>
 
-                    <th class="pr-4 text-left">Filed / Done</th>
+                  <th class="w-[8rem] whitespace-nowrap pr-4 text-left">Filed / Done</th>
 
-                    <th class="text-left">Actions</th>
-                  </tr>
-                </thead>
+                  <th class="w-[7rem] text-right">Actions</th>
+                </tr>
+              </thead>
 
-                <tbody>
-                  <tr
-                    :for={row <- @rows}
-                    id={row_id(row)}
-                    class={table_row_class()}
-                  >
-                    <td class="py-2.5 pr-4">
-                      <p class="flex items-center gap-1.5 font-medium">
-                        <span class="truncate">{row.type}</span>
-                        <span
-                          :if={row[:task]}
-                          class="shrink-0 rounded-full border border-base-300 bg-base-200 px-1.5 text-2xs font-medium text-base-content/60"
-                        >
-                          Manual
-                        </span>
-                        <span
-                          :if={row[:task] && row.task.private}
-                          id={"task-private-#{row.task.id}"}
-                          title="Only you can see this"
-                          class="shrink-0 text-base-content/45"
-                        >
-                          <.icon name="hero-lock-closed" class="size-3.5" />
-                          <span class="sr-only">Only you can see this</span>
-                        </span>
-                      </p>
-
-                      <p class="flex flex-wrap items-center gap-x-1.5 text-xs text-base-content/60">
-                        <span>{row.subtitle}</span>
-                        <%= if row[:task] do %>
-                          <span
-                            :if={match?({:custom, _label}, row.category)}
-                            id={"task-category-#{row.task.id}"}
-                            class="inline-flex items-center gap-1 rounded-full bg-base-200 px-1.5 text-2xs font-medium text-base-content/70"
-                          >
-                            <.icon name="hero-tag" class="size-3" />
-                            {Compliance.category_label(row.category)}
-                          </span>
-                          <span
-                            :if={row.task.repeat != "none"}
-                            id={"task-repeat-#{row.task.id}"}
-                            class="inline-flex items-center gap-1"
-                            title={"Repeats #{row.task.repeat}"}
-                          >
-                            <.icon name="hero-arrow-path" class="size-3" /> {repeat_label(
-                              row.task.repeat
-                            )}
-                          </span>
-                          <span
-                            :if={row.task.remind_at}
-                            class="inline-flex items-center gap-1"
-                            title="Reminder time"
-                          >
-                            <.icon name="hero-clock" class="size-3" />
-                            {Calendar.strftime(row.task.remind_at, "%I:%M %p")}
-                          </span>
-                          <span
-                            :if={row.task.email_reminder}
-                            class="inline-flex items-center"
-                            title="Also by email"
-                          >
-                            <.icon name="hero-envelope" class="size-3" />
-                            <span class="sr-only">Also by email</span>
-                          </span>
-                        <% end %>
-                      </p>
-
-                      <p
-                        :if={row[:task] && row.task.notes}
-                        class="mt-0.5 line-clamp-2 max-w-xs text-xs text-base-content/45"
+              <tbody>
+                <tr
+                  :for={row <- @rows}
+                  id={row_id(row)}
+                  class={table_row_class()}
+                >
+                  <td class="py-2.5 pr-4">
+                    <p class="flex items-center gap-1.5 font-medium">
+                      <span class="truncate">{row.type}</span>
+                      <span
+                        :if={row[:task]}
+                        class="shrink-0 rounded-full border border-base-300 bg-base-200 px-1.5 text-2xs font-medium text-base-content/60"
                       >
-                        {row.task.notes}
-                      </p>
-                    </td>
+                        Manual
+                      </span>
+                      <span
+                        :if={row[:task] && row.task.private}
+                        id={"task-private-#{row.task.id}"}
+                        title="Only you can see this"
+                        class="inline-flex shrink-0 items-center gap-1 rounded-full border border-base-300 bg-base-200 px-1.5 text-2xs font-medium text-base-content/60"
+                      >
+                        <.icon name="hero-lock-closed" class="size-3" />
+                        <span>Private</span>
+                      </span>
+                    </p>
 
-                    <td class="py-2.5 pr-4 text-base-content/60">{row.period_label}</td>
-
-                    <td class="py-2.5 pr-4 text-base-content/60">{format_date(row.due_date)}</td>
-
-                    <td class="py-2.5 pr-4"><.status_badge status={row.status} /></td>
-
-                    <td class="py-2.5 pr-4 text-base-content/60">{format_date(row.filed_on)}</td>
-
-                    <td class="py-2.5">
-                      <div :if={row[:task]} class="flex gap-1">
-                        <button
-                          :if={row.status != "Done"}
-                          id={"task-complete-#{row.task.id}"}
-                          type="button"
-                          phx-click="complete_task"
-                          phx-value-id={row.task.id}
-                          class={row_action_class()}
-                          aria-label={"Mark #{row.type} done"}
+                    <p class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-base-content/60">
+                      <span>{row.subtitle}</span>
+                      <%= if row[:task] do %>
+                        <span
+                          :if={match?({:custom, _label}, row.category)}
+                          id={"task-category-#{row.task.id}"}
+                          class="inline-flex items-center gap-1 rounded-full bg-base-200 px-1.5 text-2xs font-medium text-base-content/70"
                         >
-                          <.icon name="hero-check" class="size-4" />
-                        </button>
-                        <button
-                          :if={row.status == "Done"}
-                          id={"task-reopen-#{row.task.id}"}
-                          type="button"
-                          phx-click="reopen_task"
-                          phx-value-id={row.task.id}
-                          class={row_action_class()}
-                          aria-label={"Reopen #{row.type}"}
+                          <.icon name="hero-tag" class="size-3" />
+                          {Compliance.category_label(row.category)}
+                        </span>
+                        <span
+                          :if={row.task.repeat != "none"}
+                          id={"task-repeat-#{row.task.id}"}
+                          class="inline-flex items-center gap-1"
+                          title={"Repeats #{row.task.repeat}"}
                         >
-                          <.icon name="hero-arrow-uturn-left" class="size-4" />
-                        </button>
-                        <button
-                          id={"task-edit-#{row.task.id}"}
-                          type="button"
-                          phx-click="edit_task"
-                          phx-value-id={row.task.id}
-                          class={row_action_class()}
-                          aria-label={"Edit #{row.type}"}
+                          <.icon name="hero-arrow-path" class="size-3" /> {repeat_label(
+                            row.task.repeat
+                          )}
+                        </span>
+                        <span
+                          :if={row.task.remind_at}
+                          class="inline-flex items-center gap-1"
+                          title="Reminder time"
                         >
-                          <.icon name="hero-pencil-square" class="size-4" />
-                        </button>
-                        <button
-                          id={"task-delete-#{row.task.id}"}
-                          type="button"
-                          phx-click="delete_task"
-                          phx-value-id={row.task.id}
-                          data-confirm={"Delete #{row.type}?"}
-                          class={row_action_class()}
-                          aria-label={"Delete #{row.type}"}
+                          <.icon name="hero-clock" class="size-3" />
+                          {Calendar.strftime(row.task.remind_at, "%I:%M %p")}
+                        </span>
+                        <span
+                          :if={row.task.email_reminder}
+                          class="inline-flex items-center"
+                          title="Also by email"
                         >
-                          <.icon name="hero-trash" class="size-4" />
-                        </button>
-                      </div>
+                          <.icon name="hero-envelope" class="size-3" />
+                          <span class="sr-only">Also by email</span>
+                        </span>
+                      <% end %>
+                    </p>
 
-                      <div :if={!row[:task]} class="flex gap-1">
-                        <button
-                          id={"view-#{row_id(row)}"}
-                          type="button"
-                          phx-click="show_detail"
-                          phx-value-due={row.due_date}
-                          phx-value-type={row.type}
-                          class={row_action_class()}
-                          aria-label={"View #{row.type} details"}
-                        >
-                          <.icon name="hero-eye" class="size-4" />
-                        </button>
+                    <p
+                      :if={row[:task] && row.task.notes}
+                      class="mt-0.5 line-clamp-2 max-w-xs text-xs text-base-content/45"
+                    >
+                      {row.task.notes}
+                    </p>
+                  </td>
 
-                        <%!-- GSTR-1 only: the other returns are summaries derived from it. --%>
-                        <.link
-                          :if={row.type == "GSTR-1"}
-                          href={~p"/reports/gstr1/export?#{[period: row.period_key]}"}
-                          class={row_action_class()}
-                          aria-label={"Download #{row.type} JSON for #{row.period_label}"}
-                        >
-                          <.icon name="hero-arrow-down-tray" class="size-4" />
-                        </.link>
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+                  <td class="py-2.5 pr-4 text-base-content/60">{row.period_label}</td>
+
+                  <td class="py-2.5 pr-4 text-base-content/60">{format_date(row.due_date)}</td>
+
+                  <td class="py-2.5 pr-4"><.status_badge status={row.status} /></td>
+
+                  <td class="py-2.5 pr-4 text-base-content/60">{format_date(row.filed_on)}</td>
+
+                  <td class="py-2.5 text-right">
+                    <div :if={row[:task]} class="flex justify-end gap-1">
+                      <button
+                        :if={row.status != "Done"}
+                        id={"task-complete-#{row.task.id}"}
+                        type="button"
+                        phx-click="complete_task"
+                        phx-value-id={row.task.id}
+                        class={row_action_class()}
+                        title={"Mark #{row.type} done"}
+                        aria-label={"Mark #{row.type} done"}
+                      >
+                        <.icon name="hero-check" class="size-4" />
+                      </button>
+                      <button
+                        :if={row.status == "Done"}
+                        id={"task-reopen-#{row.task.id}"}
+                        type="button"
+                        phx-click="reopen_task"
+                        phx-value-id={row.task.id}
+                        class={row_action_class()}
+                        title={"Reopen #{row.type}"}
+                        aria-label={"Reopen #{row.type}"}
+                      >
+                        <.icon name="hero-arrow-uturn-left" class="size-4" />
+                      </button>
+                      <button
+                        id={"task-edit-#{row.task.id}"}
+                        type="button"
+                        phx-click="edit_task"
+                        phx-value-id={row.task.id}
+                        class={row_action_class()}
+                        title={"Edit #{row.type}"}
+                        aria-label={"Edit #{row.type}"}
+                      >
+                        <.icon name="hero-pencil-square" class="size-4" />
+                      </button>
+                      <button
+                        id={"task-delete-#{row.task.id}"}
+                        type="button"
+                        phx-click="delete_task"
+                        phx-value-id={row.task.id}
+                        data-confirm={"Delete #{row.type}?"}
+                        class={row_action_class()}
+                        title={"Delete #{row.type}"}
+                        aria-label={"Delete #{row.type}"}
+                      >
+                        <.icon name="hero-trash" class="size-4" />
+                      </button>
+                    </div>
+
+                    <div :if={!row[:task]} class="flex justify-end gap-1">
+                      <button
+                        id={"view-#{row_id(row)}"}
+                        type="button"
+                        phx-click="show_detail"
+                        phx-value-due={row.due_date}
+                        phx-value-type={row.type}
+                        class={row_action_class()}
+                        title={"View #{row.type} details"}
+                        aria-label={"View #{row.type} details"}
+                      >
+                        <.icon name="hero-eye" class="size-4" />
+                      </button>
+
+                      <%!-- GSTR-1 only: the other returns are summaries derived from it. --%>
+                      <.link
+                        :if={row.type == "GSTR-1"}
+                        href={~p"/reports/gstr1/export?#{[period: row.period_key]}"}
+                        class={row_action_class()}
+                        title={"Download #{row.type} JSON for #{row.period_label}"}
+                        aria-label={"Download #{row.type} JSON for #{row.period_label}"}
+                      >
+                        <.icon name="hero-arrow-down-tray" class="size-4" />
+                      </.link>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
 
           <p :if={@rows != []} class="mt-4 text-sm text-base-content/60">
@@ -712,10 +733,11 @@ defmodule QuantumBillingWeb.ComplianceLive do
             />
           </.card>
 
-          <.card id="filing-calendar" class="flex-1">
+          <.card id="filing-calendar" class="flex flex-1 flex-col">
             <h2 class="mb-2.5 text-sm font-semibold tracking-tight">Compliance Calendar</h2>
 
             <.month_calendar
+              class="flex-1"
               weeks={@weeks}
               year={@calendar_year}
               month={@calendar_month}

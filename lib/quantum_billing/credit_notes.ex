@@ -11,6 +11,7 @@ defmodule QuantumBilling.CreditNotes do
   alias QuantumBilling.Repo
   alias QuantumBilling.Settings
   alias QuantumBilling.Settings.Organization
+  alias QuantumBilling.Tax
 
   # Notes on binned invoices are left out; a left join keeps notes with no invoice.
   def list_credit_notes do
@@ -107,13 +108,22 @@ defmodule QuantumBilling.CreditNotes do
       trusted = %{
         note_number: Settings.next_note_number(org, series(note_type)),
         note_date: Compliance.local_date(DateTime.utc_now(), org.timezone),
-        creditable: creditable
+        creditable: creditable,
+        currency: current.currency
       }
 
       %CreditNote{tax_regime: current.tax_regime || "gst"}
       |> CreditNote.changeset(note_params(current, attrs, note_type, creditable), trusted)
       |> refuse_closed_invoice(locked)
       |> put_breakdown(current)
+      |> put_reverse_charge(current)
+      |> Ecto.Changeset.put_change(:tax_snapshot, %{
+        "reverse_charge" => current.reverse_charge == true,
+        "cgst" => current.cgst_amount,
+        "sgst" => current.sgst_amount,
+        "igst" => current.igst_amount,
+        "cess" => current.cess_amount
+      })
     end)
     |> Multi.run(:advance_number, fn repo, %{organization: organization, note: note} ->
       field = next_number_field(note.note_type)
@@ -125,10 +135,23 @@ defmodule QuantumBilling.CreditNotes do
     |> Multi.run(:invoice_status, fn repo, changes ->
       settle_status(repo, changes.invoice, changes.creditable, changes.note)
     end)
+    # A payment link for the old balance must not be paid; the next one asks for the new.
+    |> Multi.run(:payment_link, fn _repo, changes ->
+      case changes.invoice_status || changes.invoice do
+        nil ->
+          {:ok, nil}
+
+        current ->
+          QuantumBilling.Payments.retire_stale_payment_link(
+            current,
+            balance_after(changes.creditable, changes.note)
+          )
+      end
+    end)
     |> Repo.transaction()
     |> case do
-      {:ok, %{note: note, invoice: locked, invoice_status: changed}} ->
-        if changed, do: QuantumBilling.Invoices.broadcast_change(changed, :invoice_changed)
+      {:ok, %{note: note, invoice: locked, invoice_status: changed, payment_link: retired}} ->
+        QuantumBilling.Invoices.broadcast_change(retired || changed || locked, :invoice_changed)
         QuantumBilling.Webhooks.publish("credit_note.created", note.id)
         audit_created(note, locked || invoice)
         {:ok, note}
@@ -211,10 +234,11 @@ defmodule QuantumBilling.CreditNotes do
     end
   end
 
-  defp default_total("Credit", _invoice, creditable), do: Money.to_rupees_decimal(creditable)
+  defp default_total("Credit", invoice, creditable),
+    do: Money.to_decimal(creditable, invoice.currency)
 
   defp default_total(_debit, invoice, _creditable),
-    do: Money.to_rupees_decimal(invoice.grand_total)
+    do: Money.to_decimal(invoice.grand_total, invoice.currency)
 
   # The form sends only the total, so the taxable value and tax are taken from
   # it in the invoice's own proportion, so the three always add up. A value
@@ -222,21 +246,23 @@ defmodule QuantumBilling.CreditNotes do
   defp split(attrs, grand_total, invoice) do
     subtotal = attr(attrs, :subtotal)
     tax_total = attr(attrs, :tax_total)
+    currency = invoice.currency
+    parse = &Money.parse(&1, currency)
+    decimal = &Money.to_decimal(&1, currency)
 
-    case {Money.parse(grand_total), subtotal && Money.parse(subtotal),
-          tax_total && Money.parse(tax_total)} do
+    case {parse.(grand_total), subtotal && parse.(subtotal), tax_total && parse.(tax_total)} do
       {_total, {:ok, _subtotal}, {:ok, _tax}} ->
         {subtotal, tax_total}
 
       {{:ok, total}, nil, nil} ->
         taxable = proportion(total, invoice)
-        {Money.to_rupees_decimal(taxable), Money.to_rupees_decimal(total - taxable)}
+        {decimal.(taxable), decimal.(total - taxable)}
 
       {{:ok, total}, {:ok, taxable}, nil} ->
-        {subtotal, Money.to_rupees_decimal(total - taxable)}
+        {subtotal, decimal.(total - taxable)}
 
       {{:ok, total}, nil, {:ok, tax}} ->
-        {Money.to_rupees_decimal(total - tax), tax_total}
+        {decimal.(total - tax), tax_total}
 
       _unparsed ->
         {subtotal || 0, tax_total || 0}
@@ -263,11 +289,13 @@ defmodule QuantumBilling.CreditNotes do
 
   # Paid and cancelled invoices keep their status; a paid one's credit is the
   # client's to use (see `Invoices.outstanding_by_client/1`).
+  defp balance_after(before, %CreditNote{note_type: "Credit", grand_total: total}),
+    do: max(before - total, 0)
+
+  defp balance_after(before, %CreditNote{grand_total: total}), do: before + total
+
   defp settle_status(repo, %Invoice{status: status} = invoice, before, note) do
-    left =
-      if note.note_type == "Credit",
-        do: before - note.grand_total,
-        else: before + note.grand_total
+    left = balance_after(before, note)
 
     new_status =
       cond do
@@ -295,6 +323,26 @@ defmodule QuantumBilling.CreditNotes do
 
   defp next_number_field("Debit"), do: :debit_note_next_number
   defp next_number_field(_credit), do: :credit_note_next_number
+
+  # A note on a GST reverse-charge invoice follows the invoice: it charges no
+  # tax, and records its share of the recipient's tax by its taxable value.
+  defp put_reverse_charge(changeset, %Invoice{} = invoice) do
+    if Invoice.gst_reverse_charge?(invoice) do
+      taxable = Ecto.Changeset.get_field(changeset, :subtotal) || 0
+
+      changeset
+      |> Ecto.Changeset.validate_number(:tax_total,
+        equal_to: 0,
+        message: "must be 0: the invoice is reverse charge, so the buyer pays the tax"
+      )
+      |> Ecto.Changeset.put_change(
+        :rc_tax_amount,
+        scale(Tax.reverse_charge_tax(invoice), taxable, invoice.taxable_value)
+      )
+    else
+      changeset
+    end
+  end
 
   defp invoice_tax(invoice) do
     (invoice.cgst_amount || 0) + (invoice.sgst_amount || 0) + (invoice.igst_amount || 0) +

@@ -27,6 +27,14 @@ defmodule QuantumBillingWeb.Router do
     plug QuantumBillingWeb.Plugs.EnforceSecurityPolicies
   end
 
+  pipeline :public_invoice_noindex do
+    plug :put_public_invoice_noindex
+  end
+
+  pipeline :public_document_rate_limit do
+    plug QuantumBillingWeb.Plugs.PublicDocumentRateLimit
+  end
+
   pipeline :api do
     plug :accepts, ["json"]
     plug QuantumBillingWeb.Plugs.ApiResponseHeaders
@@ -35,11 +43,18 @@ defmodule QuantumBillingWeb.Router do
   # Server-to-server API with a bearer key: no session, CSRF or CORS.
   # Order matters: https, then the key, then the per-key rate limit.
   pipeline :api_v1 do
-    plug :accepts, ["json"]
     plug QuantumBillingWeb.Plugs.ApiResponseHeaders
     plug QuantumBillingWeb.Plugs.ApiRequireHttps
     plug QuantumBillingWeb.Plugs.ApiAuth
     plug QuantumBillingWeb.Plugs.ApiRateLimit
+  end
+
+  pipeline :api_v1_json do
+    plug :accepts, ["json"]
+  end
+
+  pipeline :api_v1_document do
+    plug :accepts, ["pdf", "json"]
   end
 
   # Calendar apps send no cookies: the URL token is the access control, rate limited.
@@ -47,7 +62,7 @@ defmodule QuantumBillingWeb.Router do
     plug QuantumBillingWeb.Plugs.CalendarFeedRateLimit
   end
 
-  # Public legal pages, linked from sign-in and sign-up.
+  # Public legal pages.
   scope "/", QuantumBillingWeb do
     pipe_through :browser
 
@@ -55,16 +70,43 @@ defmodule QuantumBillingWeb.Router do
       on_mount: [{QuantumBillingWeb.UserAuth, :mount_current_scope}] do
       live "/terms", TermsLive, :index
       live "/privacy", PrivacyLive, :index
-      # `/pay/:token` is the legacy link, for the first business.
-      live "/p/:slug/:token", PublicInvoiceLive, :show
-      live "/pay/:token", PublicInvoiceLive, :show
-      live "/q/:slug/:token", PublicQuotationLive, :show
+    end
+  end
+
+  # Public quotation links: crawlers must not index customer documents.
+  scope "/q", QuantumBillingWeb do
+    pipe_through [:public_invoice_noindex, :public_document_rate_limit, :browser]
+
+    live_session :public_quotation,
+      on_mount: [{QuantumBillingWeb.UserAuth, :mount_current_scope}] do
+      live "/:slug/:token", PublicQuotationLive, :show
     end
 
-    # Outside the live_session, which takes only live routes.
-    get "/p/:slug/:token/pdf", InvoicePdfController, :public
-    get "/pay/:token/pdf", InvoicePdfController, :public
-    get "/q/:slug/:token/pdf", QuotationPdfController, :public
+    get "/:slug/:token/pdf", QuotationPdfController, :public
+  end
+
+  # Public invoice links: crawlers must not index these customer documents.
+  scope "/p", QuantumBillingWeb do
+    pipe_through [:public_invoice_noindex, :public_document_rate_limit, :browser]
+
+    live_session :public_invoice,
+      on_mount: [{QuantumBillingWeb.UserAuth, :mount_current_scope}] do
+      live "/:slug/:token", PublicInvoiceLive, :show
+    end
+
+    get "/:slug/:token/pdf", InvoicePdfController, :public
+  end
+
+  # Legacy public invoice links.
+  scope "/pay", QuantumBillingWeb do
+    pipe_through [:public_invoice_noindex, :public_document_rate_limit, :browser]
+
+    live_session :legacy_public_invoice,
+      on_mount: [{QuantumBillingWeb.UserAuth, :mount_current_scope}] do
+      live "/:token", PublicInvoiceLive, :show
+    end
+
+    get "/:token/pdf", InvoicePdfController, :public
   end
 
   # Owner-only: account administration and the full export.
@@ -218,9 +260,15 @@ defmodule QuantumBillingWeb.Router do
     get "/calendar/:slug/:token", CalendarFeedController, :show
   end
 
-  # Before "/api" and the catch-all, so every /api/v1 path answers JSON after the key check.
   scope "/api/v1", QuantumBillingWeb.API.V1 do
-    pipe_through :api_v1
+    pipe_through [:api_v1_document, :api_v1]
+
+    get "/credit-notes/:id/pdf", CreditNoteController, :download
+  end
+
+  # Keep the API catch-all after the document download route.
+  scope "/api/v1", QuantumBillingWeb.API.V1 do
+    pipe_through [:api_v1_json, :api_v1]
 
     get "/me", MeController, :show
     get "/invoices", InvoiceController, :index
@@ -280,6 +328,8 @@ defmodule QuantumBillingWeb.Router do
       live "/users/profile", UserLive.Profile, :show
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+      # The only page an account on an owner-given temporary password can open.
+      live "/users/set-password", UserLive.SetPassword, :edit
       # Signed in, but no business chosen yet.
       live "/onboarding", OnboardingLive, :show
       live "/businesses", BusinessPickerLive, :index
@@ -287,6 +337,7 @@ defmodule QuantumBillingWeb.Router do
     end
 
     post "/users/update-password", UserSessionController, :update_password
+    post "/users/set-password", UserSessionController, :set_initial_password
     # A controller, not an event: only an HTTP response can write the session.
     post "/businesses/:id/switch", BusinessController, :switch
   end
@@ -321,5 +372,9 @@ defmodule QuantumBillingWeb.Router do
     pipe_through :browser
 
     match :*, "/*path", PageController, :not_found
+  end
+
+  defp put_public_invoice_noindex(conn, _opts) do
+    Plug.Conn.put_resp_header(conn, "x-robots-tag", "noindex, nofollow")
   end
 end

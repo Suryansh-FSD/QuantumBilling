@@ -154,6 +154,14 @@ defmodule QuantumBilling.QuotationsTest do
       assert %{valid_until: [_]} = errors_on(changeset)
     end
 
+    test "rejects a quotation with a blank line rate", %{scope: scope} do
+      params = attrs(%{"items" => %{"0" => item(%{"rate" => ""})}})
+
+      assert {:error, changeset} = Quotations.create_quotation(scope, params)
+      assert %{items: [%{rate: ["can't be blank"]}]} = errors_on(changeset)
+      assert Settings.next_quotation_number(Settings.get_organization()) == "QT-0001"
+    end
+
     test "rejects a quotation with no lines", %{scope: scope} do
       assert {:error, changeset} = Quotations.create_quotation(scope, attrs(%{"items" => %{}}))
       refute changeset.valid?
@@ -177,6 +185,61 @@ defmodule QuantumBilling.QuotationsTest do
 
       {:ok, sent} = Quotations.mark_sent(scope, updated)
       assert {:ok, _} = Quotations.update_quotation(scope, sent, %{"remarks" => "Revised"})
+    end
+
+    test "edits increment the revision and a stale acceptance is refused", %{scope: scope} do
+      original = quotation_fixture(scope)
+      {:ok, edited} = Quotations.update_quotation(scope, original, %{"remarks" => "New terms"})
+
+      assert edited.revision == original.revision + 1
+      assert Quotations.accept(scope, original, original.revision) == {:error, :stale_revision}
+      assert Quotations.decline(scope, original, original.revision) == {:error, :stale_revision}
+      assert Repo.get!(Quotation, original.id).status == "Draft"
+
+      {:ok, accepted} = Quotations.accept(scope, edited, edited.revision)
+      assert accepted.accepted_revision == edited.revision
+      assert accepted.accepted_total == edited.grand_total
+      assert accepted.accepted_at
+      accepted_id = to_string(accepted.id)
+
+      audit =
+        Repo.one!(
+          from l in AuditLog,
+            where: l.action == "quotation_accepted" and l.resource_id == ^accepted_id
+        )
+
+      assert audit.details["accepted_revision"] == edited.revision
+      assert audit.details["accepted_total"] == edited.grand_total
+    end
+
+    test "concurrent edit and acceptance of one revision cannot overwrite each other", %{
+      scope: scope
+    } do
+      quotation = quotation_fixture(scope)
+      test_pid = self()
+
+      edit =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(QuantumBilling.Repo, test_pid, self())
+          Repo.put_business(scope.business)
+          Quotations.update_quotation(scope, quotation, %{"remarks" => "Updated"})
+        end)
+
+      accept =
+        Task.async(fn ->
+          Ecto.Adapters.SQL.Sandbox.allow(QuantumBilling.Repo, test_pid, self())
+          Repo.put_business(scope.business)
+          Quotations.accept(scope, quotation, quotation.revision)
+        end)
+
+      edit_result = Task.await(edit)
+      accept_result = Task.await(accept)
+      current = Repo.get!(Quotation, quotation.id)
+
+      assert match?({:ok, _}, edit_result) or match?({:error, :locked}, edit_result)
+      assert match?({:ok, _}, accept_result) or match?({:error, :stale_revision}, accept_result)
+      refute match?({:ok, _}, edit_result) and match?({:ok, _}, accept_result)
+      assert current.status == "Accepted" or current.revision == quotation.revision + 1
     end
 
     test "is locked once Accepted or Declined", %{scope: scope} do
@@ -443,6 +506,48 @@ defmodule QuantumBilling.QuotationsTest do
         assert Invoices.create_invoice(conversion_params(quotation), quotation_id: quotation.id) ==
                  {:error, :quotation_not_convertible}
       end
+    end
+
+    test "a changed total requires confirmation of the recalculated value", %{scope: scope} do
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"round_to_whole_units" => "false"},
+          :tax
+        )
+
+      quotation =
+        accepted_fixture(scope, %{
+          "items" => %{"0" => item(%{"quantity" => "1", "rate" => "100.55", "tax_rate" => "0"})}
+        })
+
+      {:ok, organization} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"round_to_whole_units" => "true"},
+          :tax
+        )
+
+      next_number = organization.invoice_next_number
+      params = conversion_params(quotation)
+      opts = [quotation_id: quotation.id]
+      totals = %{accepted: {10_055, "INR"}, proposed: {10_100, "INR"}}
+
+      assert {:error, {:quotation_total_changed, ^totals}} = Invoices.create_invoice(params, opts)
+
+      assert {:error, {:quotation_total_changed, ^totals}} =
+               Invoices.create_invoice(params, [
+                 {:confirmed_quotation_total, {10_000, "INR"}} | opts
+               ])
+
+      assert Invoices.list_invoices() == []
+      assert Settings.get_organization().invoice_next_number == next_number
+      assert Quotations.convertible?(quotation)
+
+      assert {:ok, %Invoice{grand_total: 10_100}} =
+               Invoices.create_invoice(params, [
+                 {:confirmed_quotation_total, totals.proposed} | opts
+               ])
     end
 
     test "never takes quotation_id from the params", %{scope: scope} do

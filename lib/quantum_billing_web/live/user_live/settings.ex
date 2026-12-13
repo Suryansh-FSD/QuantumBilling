@@ -2,8 +2,9 @@ defmodule QuantumBillingWeb.UserLive.Settings do
   @moduledoc """
   Account settings: the user's profile, password, email and 2FA.
 
-  Only password and email changes need a recent sign-in. Tabs use a query
-  parameter, since `/users/settings/:tab` would clash with `confirm-email/:token`.
+  Changing the password, email, or active two-factor settings needs a recent
+  sign-in. Tabs use a query parameter because `/users/settings/:tab` would clash
+  with `confirm-email/:token`.
   """
   use QuantumBillingWeb, :live_view
 
@@ -166,16 +167,34 @@ defmodule QuantumBillingWeb.UserLive.Settings do
     user = socket.assigns.user
 
     if recently_signed_in?(user) do
-      {:ok, user} = TwoFactor.start_enrolment(user)
-      {:noreply, socket |> assign_forms(user) |> assign(:totp_error, nil)}
+      case TwoFactor.start_enrolment(user) do
+        {:ok, user} ->
+          {:noreply, socket |> assign_forms(user) |> assign(:totp_error, nil)}
+
+        {:error, :already_enabled} ->
+          {:noreply, put_flash(socket, :error, "Two-factor authentication is already on.")}
+
+        {:error, _reason} ->
+          {:noreply, put_flash(socket, :error, "Could not start two-factor setup.")}
+      end
     else
       {:noreply, refuse_stale(socket)}
     end
   end
 
   def handle_event("cancel_totp_enrolment", _params, socket) do
-    {:ok, user} = TwoFactor.disable(socket.assigns.user)
-    {:noreply, socket |> assign_forms(user) |> assign(:totp_error, nil)}
+    user = socket.assigns.user
+
+    case TwoFactor.cancel_enrolment(user) do
+      {:ok, user} ->
+        {:noreply, socket |> assign_forms(user) |> assign(:totp_error, nil)}
+
+      {:error, :not_pending} ->
+        {:noreply, push_navigate(socket, to: ~p"/users/settings?tab=two_factor")}
+
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not cancel two-factor setup.")}
+    end
   end
 
   def handle_event("confirm_totp", %{"totp" => %{"code" => code}}, socket) do
@@ -190,6 +209,17 @@ defmodule QuantumBillingWeb.UserLive.Settings do
            |> assign(:new_recovery_codes, codes)
            |> assign(:totp_error, nil)
            |> put_flash(:info, "Two-factor authentication is on.")}
+
+        # Another tab replaced, cancelled or finished this setup, so no code
+        # from the QR on screen can work: reload to show the current state.
+        {:error, :not_enrolling} ->
+          {:noreply,
+           socket
+           |> put_flash(
+             :error,
+             "Two-factor setup changed in another window. Check the current setup below."
+           )
+           |> push_navigate(to: ~p"/users/settings?tab=two_factor")}
 
         {:error, _reason} ->
           {:noreply,

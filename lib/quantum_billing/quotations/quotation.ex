@@ -35,6 +35,10 @@ defmodule QuantumBilling.Quotations.Quotation do
     field :quotation_date, :date
     field :valid_until, :date
     field :status, :string, default: "Draft"
+    field :revision, :integer, default: 1
+    field :accepted_revision, :integer
+    field :accepted_total, :integer
+    field :accepted_at, :utc_datetime
     field :place_of_supply, :string
     field :currency, :string, default: "INR"
 
@@ -67,6 +71,11 @@ defmodule QuantumBilling.Quotations.Quotation do
     field :sgst_amount, :integer, default: 0
     field :igst_amount, :integer, default: 0
     field :cess_amount, :integer, default: 0
+    # GST reverse charge, as on an invoice (see `Invoice`).
+    field :rc_cgst_amount, :integer, default: 0
+    field :rc_sgst_amount, :integer, default: 0
+    field :rc_igst_amount, :integer, default: 0
+    field :rc_cess_amount, :integer, default: 0
     field :vat_amount, :integer, default: 0
     field :tax_breakdown, {:array, :map}, default: []
     field :round_off, :integer, default: 0
@@ -115,13 +124,16 @@ defmodule QuantumBilling.Quotations.Quotation do
     |> cast(attrs, @castable)
     |> change(Map.take(trusted, @trusted))
     |> default_currency(attrs, trusted)
+    |> Invoice.freeze_currency("quotation")
     |> ensure_public_token()
     |> validate_inclusion(:tax_regime, Tax.regime_codes())
+    |> Invoice.validate_currency_regime()
     |> cast_items(attrs)
     |> validate_required([:quotation_date, :valid_until, :client_name])
     |> validate_length(:client_name, max: 255)
     |> Invoice.validate_place_of_supply()
     |> Invoice.validate_client_tax_number()
+    |> Invoice.validate_reverse_charge_buyer()
     |> validate_inclusion(:currency, QuantumBilling.Currency.codes(),
       message: "is not a supported currency"
     )
@@ -177,6 +189,16 @@ defmodule QuantumBilling.Quotations.Quotation do
     change(quotation, status: status)
   end
 
+  @doc "Records the exact quotation revision and total accepted by the client."
+  def accepted_changeset(%__MODULE__{} = quotation) do
+    change(quotation,
+      status: "Accepted",
+      accepted_revision: quotation.revision,
+      accepted_total: quotation.grand_total,
+      accepted_at: DateTime.utc_now(:second)
+    )
+  end
+
   @doc """
   The status to show on `today`: Draft or Sent past `valid_until` is Expired.
   """
@@ -219,8 +241,10 @@ defmodule QuantumBilling.Quotations.Quotation do
         do: CustomFields.active_definitions("quotation_item"),
         else: []
 
+    currency = get_field(changeset, :currency)
+
     cast_assoc(changeset, :items,
-      with: &QuotationItem.changeset(&1, &2, tax, definitions),
+      with: &QuotationItem.changeset(&1, &2, tax, definitions, currency),
       sort_param: :items_sort,
       drop_param: :items_drop
     )

@@ -32,7 +32,10 @@ defmodule QuantumBillingWeb.SettingsCalendarsLiveTest do
       refute has_element?(view, "#google-connect")
     end
 
-    test "a CalDAV calendar connects, and its password is not shown again", %{conn: conn} do
+    test "a CalDAV calendar connects, and its password is not shown again", %{
+      conn: conn,
+      user: owner
+    } do
       Req.Test.stub(@stub, fn conn ->
         Plug.Conn.send_resp(conn, if(conn.method == "PROPFIND", do: 207, else: 201), "")
       end)
@@ -50,9 +53,14 @@ defmodule QuantumBillingWeb.SettingsCalendarsLiveTest do
         )
         |> render_submit()
 
+      assert html =~ "Connected by #{owner.username || owner.email}"
       refute html =~ @password
       assert has_element?(view, "#calendar-disconnect-caldav")
       refute has_element?(view, "#caldav-form")
+
+      # Sync now keeps its icon while loading, so the icon can spin.
+      assert has_element?(view, "#calendar-sync .icon-spin-on-load")
+      refute has_element?(view, "#calendar-sync[phx-disable-with]")
     end
 
     test "an internal CalDAV address stays on the form with an error", %{conn: conn} do
@@ -88,6 +96,23 @@ defmodule QuantumBillingWeb.SettingsCalendarsLiveTest do
       view |> element("#calendar-disconnect-feed") |> render_click()
 
       assert has_element?(view, "#feed-create")
+    end
+
+    test "asks for a new feed link once the owner who created it leaves", %{conn: conn} do
+      business = Businesses.default!()
+      creator = QuantumBilling.AccountsFixtures.owner_fixture()
+      creator_scope = %{QuantumBilling.Accounts.Scope.for_user(creator) | business: business}
+      {:ok, _token} = Calendars.regenerate_feed(creator_scope)
+      {:ok, _membership} = QuantumBilling.Accounts.remove_member(business, creator)
+
+      {:ok, view, _html} = live(conn, ~p"/settings/integrations")
+      assert has_element?(view, "#feed-warning")
+
+      view |> element("#feed-regenerate") |> render_click()
+
+      {:ok, view, _html} = live(conn, ~p"/settings/integrations")
+      refute has_element?(view, "#feed-warning")
+      assert has_element?(view, "#feed-active")
     end
 
     test "a forged provider changes nothing", %{conn: conn} do
