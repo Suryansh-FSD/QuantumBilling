@@ -148,12 +148,12 @@ defmodule QuantumBillingWeb.AuditLogsLive do
     |> stream(:logs, result.rows, reset: true)
   end
 
-  defp query_opts(%{assigns: %{filters: filters, utc_offset: offset}}) do
+  defp query_opts(%{assigns: %{filters: filters, timezone: zone}}) do
     [
       q: filters.q,
       actions: if(filters.category != "", do: Catalog.actions(filters.category)),
-      from: day_start(filters.from, offset),
-      to: day_start(filters.to && Date.add(filters.to, 1), offset)
+      from: day_start(filters.from, zone),
+      to: day_start(filters.to && Date.add(filters.to, 1), zone)
     ] ++ who_opts(filters.who)
   end
 
@@ -163,12 +163,13 @@ defmodule QuantumBillingWeb.AuditLogsLive do
   defp who_opts(user_id), do: [user_id: String.to_integer(user_id)]
 
   # Midnight in the business's time zone, as a UTC instant.
-  defp day_start(nil, _offset), do: nil
+  defp day_start(nil, _zone), do: nil
 
-  defp day_start(%Date{} = date, offset) do
+  # Midnight where the business is, as UTC.
+  defp day_start(%Date{} = date, zone) do
     date
-    |> DateTime.new!(~T[00:00:00], "Etc/UTC")
-    |> DateTime.add(-offset, :second)
+    |> NaiveDateTime.new!(~T[00:00:00])
+    |> Compliance.from_local(zone)
   end
 
   defp members(%{business: %{} = business}) do
@@ -188,18 +189,29 @@ defmodule QuantumBillingWeb.AuditLogsLive do
         _none -> "Asia/Kolkata"
       end
 
-    now = DateTime.utc_now(:second)
-    offset = NaiveDateTime.diff(Compliance.local_time(now, zone), DateTime.to_naive(now))
-
-    assign(socket, utc_offset: offset, zone_label: zone_label(zone, offset))
+    assign(socket, timezone: zone, zone_label: zone_label(zone))
   end
 
-  defp zone_label(_zone, 0), do: "UTC"
+  # A zone on one offset all year shows it; one with daylight saving can't, as
+  # each entry is shown at the offset in force when it was written.
+  defp zone_label(zone) do
+    offsets =
+      Enum.map([~U[2026-01-15 12:00:00Z], ~U[2026-07-15 12:00:00Z]], fn at ->
+        local = Compliance.in_zone(at, zone)
+        local.utc_offset + local.std_offset
+      end)
 
-  defp zone_label(zone, offset) do
+    case Enum.uniq(offsets) do
+      [0] -> "UTC"
+      [offset] -> "#{zone} (UTC#{offset_text(offset)})"
+      _seasonal -> zone
+    end
+  end
+
+  defp offset_text(offset) do
     sign = if offset < 0, do: "-", else: "+"
     minutes = div(abs(offset), 60)
-    "#{zone} (UTC#{sign}#{div(minutes, 60)}:#{String.pad_leading("#{rem(minutes, 60)}", 2, "0")})"
+    "#{sign}#{div(minutes, 60)}:#{String.pad_leading("#{rem(minutes, 60)}", 2, "0")}"
   end
 
   ## Filters
@@ -399,7 +411,7 @@ defmodule QuantumBillingWeb.AuditLogsLive do
             id={dom_id}
             class="border-b border-base-300 last:border-0"
           >
-            <.log_row log={log} utc_offset={@utc_offset} />
+            <.log_row log={log} timezone={@timezone} />
           </li>
         </ul>
 
@@ -420,7 +432,7 @@ defmodule QuantumBillingWeb.AuditLogsLive do
         :if={@selected_log}
         log={@selected_log}
         link={@selected_link}
-        utc_offset={@utc_offset}
+        timezone={@timezone}
         zone_label={@zone_label}
       />
     </Layouts.app>
@@ -428,7 +440,7 @@ defmodule QuantumBillingWeb.AuditLogsLive do
   end
 
   attr :log, :map, required: true
-  attr :utc_offset, :integer, required: true
+  attr :timezone, :string, required: true
 
   defp log_row(assigns) do
     assigns =
@@ -478,12 +490,12 @@ defmodule QuantumBillingWeb.AuditLogsLive do
 
       <time
         datetime={DateTime.to_iso8601(@log.inserted_at)}
-        title={local_time(@log.inserted_at, @utc_offset, "%d %b %Y, %H:%M:%S")}
+        title={local_time(@log.inserted_at, @timezone, "%d %b %Y, %H:%M:%S")}
         class="shrink-0 text-right text-xs text-base-content/55 lg:text-left"
       >
-        <span class="block">{local_time(@log.inserted_at, @utc_offset, "%d %b %Y")}</span>
+        <span class="block">{local_time(@log.inserted_at, @timezone, "%d %b %Y")}</span>
         <span class="block text-base-content/40">
-          {local_time(@log.inserted_at, @utc_offset, "%H:%M")}
+          {local_time(@log.inserted_at, @timezone, "%H:%M")}
         </span>
       </time>
 
@@ -512,7 +524,7 @@ defmodule QuantumBillingWeb.AuditLogsLive do
 
   attr :log, :map, required: true
   attr :link, :string, default: nil
-  attr :utc_offset, :integer, required: true
+  attr :timezone, :string, required: true
   attr :zone_label, :string, required: true
 
   defp log_drawer(assigns) do
@@ -561,7 +573,7 @@ defmodule QuantumBillingWeb.AuditLogsLive do
               {Catalog.label(@log.action)}
             </h2>
             <p class="text-xs text-base-content/55">
-              {local_time(@log.inserted_at, @utc_offset, "%d %b %Y, %H:%M:%S")} · {@zone_label}
+              {local_time(@log.inserted_at, @timezone, "%d %b %Y, %H:%M:%S")} · {@zone_label}
             </p>
           </div>
           <button
@@ -698,8 +710,8 @@ defmodule QuantumBillingWeb.AuditLogsLive do
   defp tone_class(:danger), do: "bg-error/10 text-error"
   defp tone_class(_info), do: "bg-base-200 text-base-content/60"
 
-  defp local_time(%DateTime{} = at, offset, format) do
-    at |> DateTime.add(offset, :second) |> Calendar.strftime(format)
+  defp local_time(%DateTime{} = at, zone, format) do
+    at |> Compliance.in_zone(zone) |> Calendar.strftime(format)
   end
 
   # The record's name as stored with the entry, else its kind and id.

@@ -431,4 +431,61 @@ defmodule QuantumBilling.EInvoiceTest do
       assert length(problems) >= 3
     end
   end
+
+  describe "the GSTIN a live IRN is requested under" do
+    test "is the one saved on the invoice, when Settings still holds it", %{
+      organization: organization
+    } do
+      assert {:ok, "27AABCA1234A1Z5"} = EInvoice.registration_gstin(invoice(), organization)
+    end
+
+    test "is refused when the invoice was issued without one", %{organization: organization} do
+      for gstin <- [nil, "", "NOT-A-GSTIN"] do
+        invoice = %{invoice() | company_gstin: gstin}
+        assert {:error, message} = EInvoice.registration_gstin(invoice, organization)
+        assert message =~ "issued without your GSTIN"
+      end
+    end
+
+    test "is refused when Settings now holds a different GSTIN", %{organization: organization} do
+      invoice = %{invoice() | company_gstin: "29AAACI4166L1ZB"}
+
+      assert {:error, message} = EInvoice.registration_gstin(invoice, organization)
+      assert message =~ "issued under GSTIN 29AAACI4166L1ZB"
+      assert message =~ "now 27AABCA1234A1Z5"
+    end
+  end
+
+  describe "requesting an IRN in live mode" do
+    setup do
+      saved = Map.new(~w(IRP_CLIENT_ID IRP_CLIENT_SECRET IRP_SANDBOX), &{&1, System.get_env(&1)})
+
+      on_exit(fn ->
+        Enum.each(saved, fn
+          {key, nil} -> System.delete_env(key)
+          {key, value} -> System.put_env(key, value)
+        end)
+      end)
+
+      System.put_env("IRP_CLIENT_ID", "id")
+      System.put_env("IRP_CLIENT_SECRET", "secret")
+      System.put_env("IRP_SANDBOX", "false")
+
+      Req.Test.stub(QuantumBilling.EInvoice.IRPClient, fn _conn ->
+        flunk("no request should reach the IRP")
+      end)
+
+      :ok
+    end
+
+    # Oban runs inline here, so a queued job would have run and marked the
+    # invoice "E-Invoice Failed"; an unchanged status means nothing was queued.
+    test "an invoice issued without a GSTIN is refused before anything is queued" do
+      invoice = Repo.update!(Ecto.Changeset.change(invoice(), company_gstin: nil))
+
+      assert {:error, {:einvoice_ineligible, message}} = Invoices.queue_einvoice(invoice)
+      assert message =~ "issued without your GSTIN"
+      assert Repo.reload!(invoice).status == invoice.status
+    end
+  end
 end

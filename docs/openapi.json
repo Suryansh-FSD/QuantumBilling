@@ -912,7 +912,7 @@
           },
           "amount": {
             "type": "integer",
-            "description": "Must cover the grand total (minor units; 10^currency_exponent = one unit)"
+            "description": "Must cover the balance after credit and debit notes (minor units; 10^currency_exponent = one unit)"
           }
         },
         "additionalProperties": false,
@@ -2424,6 +2424,86 @@
           },
           "429": {
             "description": "Rate limited; see retry-after",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-required-scope": "credit_notes:read",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ]
+      }
+    },
+    "/credit-notes/{id}/pdf": {
+      "get": {
+        "summary": "Download a credit or debit note as a PDF",
+        "description": "Uses the same business scope and visibility rules as the JSON note detail. The recipient's billing address is included only when the key also has clients:read. Phone and email are omitted.",
+        "responses": {
+          "200": {
+            "description": "Note PDF attachment",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The key lacks this scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such note",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited; see retry-after",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The note PDF could not be rendered (pdf_unavailable)",
             "content": {
               "application/json": {
                 "schema": {

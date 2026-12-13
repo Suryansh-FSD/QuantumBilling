@@ -123,11 +123,10 @@ Create a web application OAuth client in Google Cloud, enable the Google Calenda
 | `IRP_CLIENT_SECRET` | Unset | IRP request secret |
 | `IRP_SANDBOX` | `true` | `true`/`1` forces local simulation; missing credentials also select simulation |
 | `IRP_API_URL` | `https://einv-apisandbox.nic.in` | Endpoint used by the live request branch |
-| `IRP_GSTIN` | Compiled sample fallback | Used if an invoice has no company GSTIN; configure real business identity instead |
 | `NIC_EWB_API_URL` | Unset | HTTP base URL for the NIC/GSP e-way-bill client |
 | `NIC_EWB_API_KEY` | Empty | `x-api-key` header for that client |
 
-`IRP_API_URL` and `IRP_GSTIN` are read by the client even though they are not listed in the starter template. The current IRP client reads its credentials from the environment; similarly named organization fields are not a complete credential-selection integration.
+In live mode an IRN is requested only under the GSTIN saved on the invoice when it was issued, and that GSTIN must still match the one in Settings → General. An invoice issued without a GSTIN, or under a different one, is refused with a message saying why, and nothing is sent to the IRP; issue a new invoice once the GSTIN is set. Simulation mode is unaffected. The current IRP client reads its credentials from the environment; similarly named organization fields are not a complete credential-selection integration.
 
 The NIC client generates demo bills when no suitable URL is set. With a URL set, a portal that does not answer properly is an error and nothing is recorded. Every IRN and e-way bill records whether it was demo or live and is labelled accordingly; Settings → Integrations shows the mode each portal is currently in. See [Business](Business.md) for data defaults and limitations.
 ## PDF and unused placeholders

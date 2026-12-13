@@ -260,13 +260,15 @@ defmodule QuantumBillingWeb.ComplianceLive do
   defp change_task(socket, id, action) do
     scope = socket.assigns.current_scope
 
-    case Compliance.get_task(scope, id) do
-      nil ->
+    with %Task{} = task <- Compliance.get_task(scope, id),
+         {:ok, _task} <- action.(scope, task) do
+      {:noreply, socket |> assign(:selected, nil) |> load_rows()}
+    else
+      missing when missing in [nil, {:error, :not_found}] ->
         {:noreply, task_gone(socket)}
 
-      task ->
-        {:ok, _task} = action.(scope, task)
-        {:noreply, socket |> assign(:selected, nil) |> load_rows()}
+      {:error, _reason} ->
+        {:noreply, put_flash(socket, :error, "Could not update the task. Please try again.")}
     end
   end
 
@@ -500,11 +502,14 @@ defmodule QuantumBillingWeb.ComplianceLive do
             }
           />
           <%!-- Up to 32rem, then scrolls. On large screens it takes the card's spare
-               height instead; basis-0 keeps a long list from making the page taller. --%>
+               height instead; basis-0 keeps a long list from making the page taller.
+               `relative` keeps the rows' absolutely positioned sr-only labels inside this
+               scroll box; without it they sit at their place in the hidden rows and
+               stretch the page with blank space below the layout. --%>
           <div
             :if={@rows != []}
             id="compliance-tasks-table"
-            class="mt-4 max-h-128 overflow-y-auto overflow-x-auto lg:max-h-none lg:min-h-64 lg:grow lg:basis-0"
+            class="relative mt-4 max-h-128 overflow-y-auto overflow-x-auto lg:max-h-none lg:min-h-64 lg:grow lg:basis-0"
           >
             <table class="w-full">
               <thead class="sticky top-0 z-10 bg-base-100">

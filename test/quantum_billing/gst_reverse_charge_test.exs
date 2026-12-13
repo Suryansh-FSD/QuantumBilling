@@ -386,8 +386,8 @@ defmodule QuantumBilling.GSTReverseChargeTest do
     end
 
     test "a payment asks for the taxable value only", %{organization: organization} do
-      invoice = invoice!()
-      organization = %{organization | upi_vpa: "acme@okaxis"}
+      # The QR pays the UPI ID the invoice was issued with.
+      invoice = %{invoice!() | payee_snapshot: %{"upi_vpa" => "acme@okaxis"}}
 
       assert {:ok, uri} = QRCode.upi_uri(invoice, organization)
       assert uri =~ "am=100000.00"

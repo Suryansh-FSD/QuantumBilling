@@ -296,12 +296,12 @@ mix precommit   # warnings as errors, drop unused locked deps, format, then the 
 <p>
   <a href="https://github.com/phravins" title="phravins"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/164343676&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="phravins"></a>
   <a href="https://github.com/WiseShrestha" title="WiseShrestha"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/84148379&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="WiseShrestha"></a>
-  <a href="https://github.com/riteshbonthalakoti" title="riteshbonthalakoti"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/199930184&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="riteshbonthalakoti"></a>
   <a href="https://github.com/priyanshiy1312-ui" title="priyanshiy1312-ui"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/285353667&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="priyanshiy1312-ui"></a>
-  <a href="https://github.com/Nandaninaulaa" title="Nandaninaulaa"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/159722679&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="Nandaninaulaa"></a>
   <a href="https://github.com/Trunal2005" title="Trunal2005"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/183263614&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="Trunal2005"></a>
+  <a href="https://github.com/Nandaninaulaa" title="Nandaninaulaa"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/159722679&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="Nandaninaulaa"></a>
   <a href="https://github.com/bhav-17" title="bhav-17"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/81704124&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="bhav-17"></a>
   <a href="https://github.com/jerittajancy08-eng" title="jerittajancy08-eng"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/228553216&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="jerittajancy08-eng"></a>
+  <a href="https://github.com/CoderSoham345" title="CoderSoham345"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/184341131&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="CoderSoham345"></a>
   <a href="https://github.com/agenticsymphony-tech" title="agenticsymphony-tech"><img src="https://images.weserv.nl/?url=avatars.githubusercontent.com/u/326739730&w=128&h=128&fit=cover&mask=circle&maxage=7d" width="64" height="64" alt="agenticsymphony-tech"></a>
 </p>
 <!-- contributors:end -->

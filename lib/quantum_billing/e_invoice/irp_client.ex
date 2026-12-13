@@ -3,12 +3,14 @@ defmodule QuantumBilling.EInvoice.IRPClient do
   `Req` client for the NIC Invoice Registration Portal: auth, IRN generation and cancellation.
 
   Without `IRP_CLIENT_ID`/`IRP_CLIENT_SECRET`, or with `IRP_SANDBOX=true`, it
-  returns NIC-shaped mock responses for local testing.
+  returns NIC-shaped mock responses for local testing. A live request is made
+  only under the GSTIN saved on the invoice; see `EInvoice.registration_gstin/2`.
   """
 
   alias QuantumBilling.EInvoice
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Money
+  alias QuantumBilling.Settings
 
   @default_endpoint "https://einv-apisandbox.nic.in"
 
@@ -23,26 +25,29 @@ defmodule QuantumBilling.EInvoice.IRPClient do
     end
   end
 
+  # Only under the invoice's own GSTIN; a refusal returns before any request is built.
   defp do_live_generate_irn(%Invoice{} = invoice) do
-    endpoint = System.get_env("IRP_API_URL", @default_endpoint)
-    client_id = System.get_env("IRP_CLIENT_ID")
-    client_secret = System.get_env("IRP_CLIENT_SECRET")
-    user_gstin = invoice.company_gstin || System.get_env("IRP_GSTIN", "27AABCU9603R1ZM")
+    case EInvoice.registration_gstin(invoice, Settings.get_organization()) do
+      {:ok, gstin} -> post_irn(invoice, gstin)
+      {:error, message} -> {:error, message}
+    end
+  end
 
-    json_payload = EInvoice.to_json(invoice)
-
+  defp post_irn(%Invoice{} = invoice, gstin) do
     req =
       Req.new(
-        base_url: endpoint,
-        headers: [
-          {"content-type", "application/json"},
-          {"client-id", client_id},
-          {"client-secret", client_secret},
-          {"gstin", user_gstin}
-        ]
+        [
+          base_url: System.get_env("IRP_API_URL", @default_endpoint),
+          headers: [
+            {"content-type", "application/json"},
+            {"client-id", System.get_env("IRP_CLIENT_ID")},
+            {"client-secret", System.get_env("IRP_CLIENT_SECRET")},
+            {"gstin", gstin}
+          ]
+        ] ++ Application.get_env(:quantum_billing, :irp_req_options, [])
       )
 
-    case Req.post(req, url: "/einv/api/invoice/generate", json: json_payload) do
+    case Req.post(req, url: "/einv/api/invoice/generate", json: EInvoice.to_json(invoice)) do
       {:ok, %{status: 200, body: %{"status" => "1", "data" => data}}} ->
         {:ok,
          %{

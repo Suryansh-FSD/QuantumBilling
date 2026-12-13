@@ -456,14 +456,13 @@ defmodule QuantumBillingWeb.AdminLive do
     <section id="admin-health" class="mb-8">
       <.section_title title="Status" subtitle="Checked when this page opens.">
         <:actions>
-          <button
-            type="button"
+          <.refresh_button
             id="health-refresh"
             phx-click="refresh_health"
             class={secondary_button_class()}
           >
-            <.icon name="hero-arrow-path" class="size-4" /> Refresh
-          </button>
+            Refresh
+          </.refresh_button>
         </:actions>
       </.section_title>
       <.card padding="p-0" class="divide-y divide-base-300">

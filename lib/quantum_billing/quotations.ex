@@ -208,11 +208,6 @@ defmodule QuantumBilling.Quotations do
     quotation |> Quotation.token_changeset() |> Repo.update()
   end
 
-  @doc "As `get_quotation/1`, but raises when missing."
-  def get_quotation!(id) do
-    get_quotation(id) || raise Ecto.NoResultsError, queryable: Quotation
-  end
-
   defp with_assocs(nil), do: nil
 
   defp with_assocs(%Quotation{} = quotation) do
@@ -526,6 +521,16 @@ defmodule QuantumBilling.Quotations do
   end
 
   def convertible?(%Quotation{}), do: false
+
+  @doc "The accepted and invoice totals when a conversion would change the amount or currency."
+  def conversion_total_change(nil, %Invoice{}), do: nil
+
+  def conversion_total_change(%Quotation{} = quotation, %Invoice{} = invoice) do
+    accepted = {quotation.accepted_total || quotation.grand_total, quotation.currency}
+    proposed = {invoice.grand_total, invoice.currency}
+
+    if accepted != proposed, do: %{accepted: accepted, proposed: proposed}
+  end
 
   @doc """
   The new-invoice form's params for converting `quotation`: client, place of

@@ -2,6 +2,7 @@ defmodule QuantumBilling.Payments.RazorpayClientTest do
   use QuantumBilling.DataCase, async: false
 
   alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Payments
   alias QuantumBilling.Payments.RazorpayClient
   alias QuantumBilling.Settings
 
@@ -78,6 +79,88 @@ defmodule QuantumBilling.Payments.RazorpayClientTest do
 
       assert_receive {:payload, %{"amount" => 1_180_000, "currency" => "INR"}}
     end
+
+    test "reuses the saved link for two requests that start with the same invoice" do
+      invoice = Repo.insert!(invoice())
+      business = Repo.business()
+      test = self()
+      Req.Test.set_req_test_to_shared()
+
+      Req.Test.stub(__MODULE__, fn conn ->
+        send(test, {:create_link, conn.method})
+        Req.Test.json(conn, %{"id" => "plink_123", "short_url" => "https://rzp.io/i/x"})
+      end)
+
+      results =
+        1..2
+        |> Enum.map(fn _ ->
+          Task.async(fn ->
+            Repo.with_business(business, fn -> Payments.generate_payment_link(invoice) end)
+          end)
+        end)
+        |> Task.await_many()
+
+      assert Enum.map(results, fn {:ok, item} -> item.razorpay_payment_link_id end) ==
+               ["plink_123", "plink_123"]
+
+      assert_received {:create_link, "POST"}
+      refute_received {:create_link, _}
+    end
+
+    test "recovers and saves the existing provider link after a duplicate reference" do
+      invoice = Repo.insert!(invoice())
+      stub_duplicate_link()
+
+      assert {:ok, updated} = Payments.generate_payment_link(invoice)
+      assert updated.razorpay_payment_link_id == "plink_123"
+      assert updated.razorpay_payment_url == "https://rzp.io/i/x"
+      assert Repo.reload!(invoice).razorpay_payment_link_id == "plink_123"
+    end
+
+    test "does not reuse a link that identifies a different invoice" do
+      invoice = Repo.insert!(invoice())
+      stub_duplicate_link(%{"notes" => %{"qb_invoice_key" => "different-invoice"}})
+
+      assert {:error, "Razorpay refused the request: Reference ID already exists."} =
+               Payments.generate_payment_link(invoice)
+
+      assert is_nil(Repo.reload!(invoice).razorpay_payment_link_id)
+    end
+  end
+
+  defp stub_duplicate_link(overrides \\ %{}) do
+    Req.Test.stub(__MODULE__, fn conn ->
+      case conn.method do
+        "POST" ->
+          {:ok, body, conn} = Plug.Conn.read_body(conn)
+          Process.put({__MODULE__, :posted_link}, Jason.decode!(body))
+
+          conn
+          |> Plug.Conn.put_status(400)
+          |> Req.Test.json(%{
+            "error" => %{
+              "code" => "BAD_REQUEST_ERROR",
+              "description" => "Reference ID already exists."
+            }
+          })
+
+        "GET" ->
+          request = Process.get({__MODULE__, :posted_link})
+
+          assert URI.decode_query(conn.query_string) == %{
+                   "reference_id" => request["reference_id"]
+                 }
+
+          link =
+            Map.merge(request, %{
+              "id" => "plink_123",
+              "short_url" => "https://rzp.io/i/x",
+              "status" => "created"
+            })
+
+          Req.Test.json(conn, %{"payment_links" => [Map.merge(link, overrides)]})
+      end
+    end)
   end
 
   describe "cancel_payment_link/1" do

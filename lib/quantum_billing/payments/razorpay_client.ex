@@ -10,18 +10,28 @@ defmodule QuantumBilling.Payments.RazorpayClient do
   require Logger
 
   alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Repo
   alias QuantumBilling.Settings
 
   @endpoint "https://api.razorpay.com/v1/payment_links"
   @receive_timeout 10_000
+  @link_receive_timeout 4_000
+  @link_connect_timeout 2_000
 
   @doc """
   Creates a payment link for an invoice: `{:ok, %{link_id:, short_url:}}` or `{:error, message}`.
+
+  `reference` is the link's Razorpay `reference_id`, the invoice number unless
+  given. Razorpay holds a reference for good, so a replacement link needs its own.
   """
   def create_payment_link(%Invoice{} = invoice) do
+    create_payment_link(invoice, QuantumBilling.Payments.payable_amount(invoice))
+  end
+
+  def create_payment_link(%Invoice{} = invoice, amount, reference \\ nil) do
     case credentials() do
       {key_id, key_secret} when is_binary(key_id) and is_binary(key_secret) ->
-        request(invoice, key_id, key_secret)
+        request(invoice, amount, reference || invoice.invoice_number, key_id, key_secret)
 
       _missing ->
         if sandbox?() do
@@ -33,16 +43,26 @@ defmodule QuantumBilling.Payments.RazorpayClient do
     end
   end
 
-  defp request(%Invoice{} = invoice, key_id, key_secret) do
-    case Req.post(@endpoint,
-           json: payload(invoice),
-           auth: {:basic, "#{key_id}:#{key_secret}"},
-           receive_timeout: @receive_timeout,
-           retry: false
-         ) do
+  defp request(%Invoice{} = invoice, amount, reference, key_id, key_secret) do
+    body = payload(invoice, amount, reference)
+    options = link_options(key_id, key_secret)
+
+    case Req.post(@endpoint, [json: body] ++ options) do
       {:ok, %{status: status, body: %{"id" => link_id, "short_url" => short_url}}}
       when status in 200..299 ->
         {:ok, %{link_id: link_id, short_url: short_url}}
+
+      {:ok,
+       %{
+         status: 400,
+         body: %{"error" => %{"code" => "BAD_REQUEST_ERROR", "description" => description}}
+       }} ->
+        # The API may report a duplicate as BAD_REQUEST_ERROR. Confirm by
+        # looking up the exact reference and verifying the returned link.
+        case lookup_link(body, options) do
+          {:ok, link} -> {:ok, link}
+          :error -> {:error, "Razorpay refused the request: #{description}"}
+        end
 
       {:ok, %{status: 401}} ->
         {:error, "Razorpay rejected the API key. Check the key id and secret in Settings."}
@@ -56,6 +76,45 @@ defmodule QuantumBilling.Payments.RazorpayClient do
       {:error, exception} ->
         Logger.warning("[Razorpay] #{Exception.message(exception)}")
         {:error, "Could not reach Razorpay: #{Exception.message(exception)}"}
+    end
+  end
+
+  defp link_options(key_id, key_secret) do
+    [
+      auth: {:basic, "#{key_id}:#{key_secret}"},
+      connect_options: [timeout: @link_connect_timeout],
+      receive_timeout: @link_receive_timeout,
+      retry: false
+    ]
+  end
+
+  defp lookup_link(payload, options) do
+    reference = payload["reference_id"]
+    amount = payload["amount"]
+    currency = payload["currency"]
+    invoice_key = payload["notes"]["qb_invoice_key"]
+
+    with {:ok, %{status: 200, body: %{"payment_links" => links}}} when is_list(links) <-
+           Req.get(@endpoint, [params: [reference_id: reference]] ++ options),
+         [%{"id" => id, "short_url" => url}] <-
+           Enum.filter(links, fn
+             %{
+               "reference_id" => ^reference,
+               "amount" => ^amount,
+               "currency" => ^currency,
+               "status" => "created",
+               "notes" => %{"qb_invoice_key" => ^invoice_key}
+             } ->
+               true
+
+             _other ->
+               false
+           end),
+         true <- is_binary(id) and id != "",
+         url when is_binary(url) <- QuantumBilling.Payments.safe_payment_url(url) do
+      {:ok, %{link_id: id, short_url: url}}
+    else
+      _no_matching_link -> :error
     end
   end
 
@@ -111,20 +170,31 @@ defmodule QuantumBilling.Payments.RazorpayClient do
 
   defp error_description(_body), do: nil
 
-  defp payload(%Invoice{} = invoice) do
+  defp payload(%Invoice{} = invoice, amount, reference) do
     %{
       # Razorpay counts in paise, as the invoice does.
-      "amount" => invoice.grand_total || 0,
+      "amount" => amount,
       "currency" => invoice.currency || "INR",
       "accept_partial" => false,
-      "reference_id" => invoice.invoice_number,
+      "reference_id" => reference,
       "description" =>
         "Payment for #{invoice.invoice_type || "Tax Invoice"} #{invoice.invoice_number}",
       "customer" => customer(invoice),
       "notify" => %{"email" => invoice.client_email not in [nil, ""], "sms" => false},
       "reminder_enable" => true,
-      "notes" => %{"invoice_number" => invoice.invoice_number}
+      "notes" => %{
+        "invoice_number" => invoice.invoice_number,
+        "qb_invoice_key" => invoice_key(invoice)
+      }
     }
+  end
+
+  # Invoice numbers are unique per business, while API credentials may be shared.
+  # This marker lets recovery distinguish the invoice without sending its public token.
+  defp invoice_key(invoice) do
+    business = Repo.business()
+    identity = {business.id, invoice.id, invoice.public_token, invoice.invoice_number}
+    :crypto.hash(:sha256, :erlang.term_to_binary(identity)) |> Base.encode16(case: :lower)
   end
 
   # Razorpay rejects placeholder contact details.

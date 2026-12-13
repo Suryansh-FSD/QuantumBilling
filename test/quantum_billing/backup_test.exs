@@ -401,6 +401,38 @@ defmodule QuantumBilling.BackupTest do
   end
 
   describe "restore_json/1" do
+    test "preserves the intended recurring billing day and fills it for older backups" do
+      client = client_fixture()
+
+      {:ok, profile} =
+        Recurring.create_profile(%{
+          title: "Monthly retainer",
+          client_id: client.id,
+          next_run_date: ~D[2026-01-31],
+          auto_send_email: false
+        })
+
+      assert {:ok, _invoice} = Recurring.process_profile(profile, ~D[2026-01-31])
+      backup = Backup.export_json()
+      assert {:ok, _counts} = Backup.restore_json(backup)
+
+      assert %{next_run_date: ~D[2026-02-28], billing_day: 31} =
+               Recurring.get_profile!(profile.id)
+
+      legacy_backup =
+        backup
+        |> Jason.decode!()
+        |> Map.update!("recurring_profiles", fn rows ->
+          Enum.map(rows, &Map.delete(&1, "billing_day"))
+        end)
+        |> Jason.encode!()
+
+      assert {:ok, _counts} = Backup.restore_json(legacy_backup)
+
+      assert %{next_run_date: ~D[2026-02-28], billing_day: 28} =
+               Recurring.get_profile!(profile.id)
+    end
+
     test "brings back everything it deletes" do
       client = client_fixture()
       invoice = invoice_fixture(client)
@@ -588,6 +620,8 @@ defmodule QuantumBilling.BackupTest do
           kind: "reminder",
           due_date: ~D[2026-11-20],
           remind_days_before: 3,
+          repeat: "monthly",
+          repeat_scheduled_at: ~U[2026-11-20 00:00:00Z],
           created_by_id: user.id
         })
 
@@ -601,6 +635,7 @@ defmodule QuantumBilling.BackupTest do
       assert restored.title == "Renew licence"
       assert restored.kind == "reminder"
       assert restored.remind_days_before == 3
+      assert restored.repeat_scheduled_at == task.repeat_scheduled_at
       assert restored.created_by_id == nil
     end
 
@@ -1005,6 +1040,52 @@ defmodule QuantumBilling.BackupTest do
       assert counts.invoices == 120
       assert counts.invoice_items == 120
       assert Repo.aggregate(Invoice, :count, :id) == 120
+    end
+  end
+
+  describe "restore preview" do
+    test "preflight reads business data without writing rows or upload files" do
+      client_fixture()
+      json = Backup.export_json()
+      before_clients = Repo.aggregate(QuantumBilling.Clients.Client, :count, :id)
+      before_audit = Repo.aggregate(QuantumBilling.Audit.AuditLog, :count, :id)
+      upload_dir = System.get_env("UPLOADS_DIR") || "priv/static/uploads"
+      before_files = if File.dir?(upload_dir), do: Enum.sort(File.ls!(upload_dir)), else: []
+
+      assert {:ok, plan} = Backup.preview_json(json)
+      assert plan.source_version == "3.4"
+      assert plan.incoming.clients == 1
+      assert plan.replaced.clients == before_clients
+      assert plan.digest == :crypto.hash(:sha256, json) |> Base.encode16(case: :lower)
+      assert Repo.aggregate(QuantumBilling.Clients.Client, :count, :id) == before_clients
+      assert Repo.aggregate(QuantumBilling.Audit.AuditLog, :count, :id) == before_audit
+
+      assert if(File.dir?(upload_dir), do: Enum.sort(File.ls!(upload_dir)), else: []) ==
+               before_files
+    end
+
+    test "diagnoses duplicate IDs, bad types and broken references by field" do
+      client = client_fixture()
+      json = Backup.export_json() |> Jason.decode!()
+      duplicate = Map.update!(json, "clients", fn rows -> rows ++ rows end)
+
+      assert {:error, {:invalid_backup, diagnostics}} =
+               Backup.preview_json(Jason.encode!(duplicate))
+
+      assert Enum.any?(diagnostics, &String.contains?(&1, "clients.id: duplicate"))
+
+      bad = json |> put_in(["clients", Access.at(0), "credit_limit"], "not-money")
+      assert {:error, {:invalid_backup, diagnostics}} = Backup.preview_json(Jason.encode!(bad))
+      assert Enum.any?(diagnostics, &String.contains?(&1, "clients[1].credit_limit"))
+      assert Clients.get_client(client.id)
+    end
+
+    test "confirmation is bound to the exact bytes" do
+      client_fixture()
+      json = Backup.export_json()
+      assert {:ok, %{digest: digest}} = Backup.preview_json(json)
+      assert {:error, _} = Backup.restore_confirmed_json(json <> " ", digest)
+      assert {:ok, %{clients: 1}} = Backup.restore_confirmed_json(json, digest)
     end
   end
 end

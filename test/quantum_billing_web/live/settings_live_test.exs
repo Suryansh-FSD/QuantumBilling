@@ -18,6 +18,20 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
     ) <> <<System.unique_integer([:positive])::64>>
   end
 
+  test "staff can read payee fields and still save other invoice settings", %{conn: conn} do
+    staff = QuantumBilling.AccountsFixtures.user_fixture()
+    {:ok, view, _} = live(log_in_user(conn, staff), ~p"/settings/invoice")
+
+    assert has_element?(view, "#settings-form_bank_account_number[readonly]")
+    assert has_element?(view, "#settings-form_bank_ifsc[readonly]")
+
+    view
+    |> form("#settings-form", organization: %{"invoice_due_days" => "21"})
+    |> render_submit()
+
+    assert Settings.get_organization().invoice_due_days == 21
+  end
+
   describe "page" do
     test "opens on General with every section in the sidebar", %{conn: conn} do
       {:ok, view, html} = live(conn, ~p"/settings")

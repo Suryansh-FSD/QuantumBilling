@@ -184,6 +184,35 @@ defmodule QuantumBillingWeb.UserSessionController do
   end
 
   @doc """
+  Replaces the temporary password of an account an owner created, then signs
+  in again with the new one. Posted by `UserLive.SetPassword`.
+  """
+  def set_initial_password(conn, %{"user" => user_params}) do
+    user = conn.assigns.current_scope.user
+
+    case Accounts.set_initial_password(user, user_params) do
+      {:ok, {user, expired_tokens}} ->
+        UserAuth.disconnect_sessions(expired_tokens)
+
+        # The address comes from the account, never the form, so the new
+        # session is always this account's.
+        params = %{"user" => Map.put(user_params, "email", user.email)}
+
+        conn
+        |> put_session(:user_return_to, ~p"/")
+        |> create(params, "Password set. Welcome aboard!")
+
+      {:error, :not_required} ->
+        redirect(conn, to: ~p"/")
+
+      {:error, %Ecto.Changeset{}} ->
+        conn
+        |> put_flash(:error, "That password could not be saved. Please try again.")
+        |> redirect(to: ~p"/users/set-password")
+    end
+  end
+
+  @doc """
   Signs in a browser that waited at /users/session-conflict, once the device
   already signed in allowed it. Posted by that page on its own.
   """

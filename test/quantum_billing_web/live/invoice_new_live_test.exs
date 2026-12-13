@@ -868,6 +868,37 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       assert Invoices.list_invoices() == []
     end
 
+    test "a blank line rate shows an error and can be corrected to zero", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      html =
+        view
+        |> form("#invoice-form", %{
+          "invoice" => valid_params(%{"items" => %{"0" => line("Sample", "", 0)}})
+        })
+        |> render_submit()
+
+      assert has_element?(view, "#invoice-item-0 .qb-field-error", "can't be blank")
+      assert has_element?(view, ~s(#invoice-item-0 input[name$="[rate]"][aria-invalid="true"]))
+      assert html =~ "Please fix the highlighted fields."
+
+      # A bare input like the rest of the row: no form-field wrapper, no typing delay.
+      refute has_element?(view, "#invoice-item-0 .fieldset")
+      refute has_element?(view, ~s(#invoice-item-0 input[name$="[rate]"][phx-debounce]))
+      assert Invoices.list_invoices() == []
+
+      assert {:error, {:live_redirect, %{to: path}}} =
+               view
+               |> form("#invoice-form", %{
+                 "invoice" => valid_params(%{"items" => %{"0" => line("Sample", "0", 0)}})
+               })
+               |> render_submit()
+
+      assert [row] = Invoices.list_invoices()
+      assert path == "/invoices/#{row.id}"
+      assert [%{rate: 0}] = Invoices.get_invoice!(row.id).items
+    end
+
     test "a due date before the invoice date is refused", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 

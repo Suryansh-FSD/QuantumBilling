@@ -80,6 +80,32 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
       assert has_element?(view, "#payment-link-url", "https://rzp.io/i/AbC123xyz")
     end
 
+    test "a link for an amount no longer due is replaced with one for the balance", %{
+      conn: conn
+    } do
+      invoice = create_invoice()
+
+      stale =
+        QuantumBilling.Repo.update!(
+          Ecto.Changeset.change(invoice,
+            razorpay_payment_link_id: "plink_sandbox_old",
+            razorpay_payment_url: "https://rzp.io/i/old",
+            razorpay_payment_link_amount: invoice.grand_total - 100
+          )
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{stale.id}")
+      assert has_element?(view, "#stale-payment-link")
+
+      view |> element("#replace-payment-link") |> render_click()
+
+      replaced = QuantumBilling.Repo.reload!(stale)
+      assert replaced.razorpay_payment_link_amount == invoice.grand_total
+      assert replaced.razorpay_payment_link_id != "plink_sandbox_old"
+      refute has_element?(view, "#stale-payment-link")
+      assert has_element?(view, "#payment-link-url", replaced.razorpay_payment_url)
+    end
+
     test "does not show a copy button when the invoice has no payment link", %{conn: conn} do
       invoice = create_invoice()
 
@@ -198,6 +224,32 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
 
       assert has_element?(view, "#flash-error", "not applicable to domestic B2C")
       refute log =~ "unexpected error"
+      assert Invoices.get_invoice!(invoice.id).status == invoice.status
+    end
+
+    test "in live IRP mode, an invoice issued without a GSTIN is refused with the reason", %{
+      conn: conn
+    } do
+      saved = Map.new(~w(IRP_CLIENT_ID IRP_CLIENT_SECRET IRP_SANDBOX), &{&1, System.get_env(&1)})
+
+      on_exit(fn ->
+        Enum.each(saved, fn
+          {key, nil} -> System.delete_env(key)
+          {key, value} -> System.put_env(key, value)
+        end)
+      end)
+
+      System.put_env("IRP_CLIENT_ID", "id")
+      System.put_env("IRP_CLIENT_SECRET", "secret")
+      System.put_env("IRP_SANDBOX", "false")
+
+      invoice =
+        QuantumBilling.Repo.update!(Ecto.Changeset.change(create_invoice(), company_gstin: nil))
+
+      {:ok, view, _} = live(conn, ~p"/invoices/#{invoice.id}")
+      view |> element("#drawer-generate-irn") |> render_click()
+
+      assert has_element?(view, "#flash-error", "issued without your GSTIN")
       assert Invoices.get_invoice!(invoice.id).status == invoice.status
     end
 

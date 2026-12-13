@@ -210,7 +210,6 @@ defmodule QuantumBillingWeb.Layouts do
         </div>
         <header class="sticky top-0 z-10 flex h-12 items-center justify-between gap-3 border-b border-base-300 bg-base-100 px-3">
           <div class="flex min-w-0 items-center gap-1.5">
-            <%!-- Narrow screens only: opens the drawer. --%>
             <button
               type="button"
               id="sidebar-expand"

@@ -100,19 +100,23 @@ config :quantum_billing, Oban,
     # Cron runs on the Oban leader only, so each job runs once across nodes.
     {Oban.Plugins.Cron,
      crontab: [
-       # Early morning, before the working day, in UTC.
-       {"30 1 * * *", QuantumBilling.Workers.RecurringInvoiceWorker},
+       # Daily jobs that run at a time of day on each business's own clock
+       # (each worker's `local_time:`). Every quarter hour, the sweep queues
+       # only the businesses that have just reached that time.
+       {"*/15 * * * *", QuantumBilling.Workers.RecurringInvoiceWorker},
+       {"*/15 * * * *", QuantumBilling.Workers.ComplianceReminderWorker},
+       {"*/15 * * * *", QuantumBilling.Workers.CalendarSyncWorker},
+       # Early morning UTC; housekeeping that has no business day.
        {"0 2 * * *", QuantumBilling.Workers.AuditPruneWorker},
-       # After the prune, and before the working day: a filing reminder is only
-       # useful if it is already in the feed when somebody opens the app.
-       {"30 2 * * *", QuantumBilling.Workers.ComplianceReminderWorker},
        # Reminders with a time of day; within a quarter of an hour of it.
        {"*/15 * * * *", QuantumBilling.Workers.TaskReminderWorker},
-       {"0 3 * * *", QuantumBilling.Workers.CalendarSyncWorker},
        # Weekly is enough: it only frees disk space.
        {"0 4 * * 0", QuantumBilling.Workers.UploadSweepWorker}
      ]}
   ]
+
+# Business dates follow each organisation's time zone, daylight saving included.
+config :elixir, :time_zone_database, Tz.TimeZoneDatabase
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

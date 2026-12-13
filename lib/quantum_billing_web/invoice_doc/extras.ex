@@ -101,9 +101,12 @@ defmodule QuantumBillingWeb.InvoiceDoc.Extras do
   end
 
   @doc """
-  The payment details for `invoice` from the organisation. Public for the design pad preview.
+  The payment details for `invoice`: the ones it was issued with, else the
+  organisation's current ones. Public for the design pad preview.
   """
   def payment(%Invoice{} = invoice, %Organization{} = organization) do
+    organization = Organization.with_payee(organization, invoice)
+
     %{
       upi_id: presence(organization.upi_vpa),
       payee:

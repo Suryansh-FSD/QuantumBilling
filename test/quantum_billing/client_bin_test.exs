@@ -196,12 +196,15 @@ defmodule QuantumBilling.ClientBinTest do
     end
 
     test "a profile with no client at all is still swept, as it was before" do
+      today = Date.utc_today()
+
       profile =
         Repo.insert!(%RecurringProfile{
           title: "Orphan",
           frequency: "Monthly",
           status: "Active",
-          next_run_date: Date.utc_today()
+          next_run_date: today,
+          billing_day: today.day
         })
 
       assert Enum.map(Recurring.due_profiles(), & &1.id) == [profile.id]

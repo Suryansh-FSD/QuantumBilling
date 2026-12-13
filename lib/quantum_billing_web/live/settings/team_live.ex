@@ -2,17 +2,22 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
   @moduledoc """
   Owner-only: members of the current business and pending invitations.
 
-  Inviting an existing account adds it at once. Removing someone removes only
-  this business. The `on_mount` hook is the real guard; a plug alone isn't
-  once the socket connects.
+  Inviting an existing account adds it at once. An owner can also create an
+  account outright, with a temporary password its holder replaces at first
+  sign-in. Removing someone removes only this business. The `on_mount` hook is
+  the real guard; a plug alone isn't once the socket connects.
   """
   use QuantumBillingWeb, :live_view
 
   alias QuantumBilling.Accounts
   alias QuantumBilling.Audit
   alias QuantumBilling.Businesses.Membership
+  alias QuantumBilling.RateLimiter
 
   @last_owner_message "This is the only owner. Make somebody else an owner first."
+  @email_taken_message "An account already uses this email. Use Invite someone to add it."
+  @account_limit 20
+  @account_window_seconds 3600
 
   def mount(_params, _session, socket) do
     {:ok,
@@ -21,7 +26,14 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
      |> assign(:active_nav, :settings)
      |> assign(:invite_email, "")
      |> assign(:invite_role, "staff")
+     |> assign_account_form(Accounts.change_member_account(), "staff")
      |> load_team()}
+  end
+
+  defp assign_account_form(socket, changeset, role) do
+    socket
+    |> assign(:account_form, to_form(changeset, as: :account))
+    |> assign(:account_role, role)
   end
 
   defp load_team(socket) do
@@ -91,6 +103,47 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
 
       {:error, _reason} ->
         {:noreply, put_flash(socket, :error, "That invitation could not be sent.")}
+    end
+  end
+
+  def handle_event("validate_account", %{"account" => params}, socket) do
+    changeset =
+      params
+      |> Accounts.change_member_account()
+      |> Map.put(:action, :validate)
+
+    {:noreply, assign_account_form(socket, changeset, Map.get(params, "role", "staff"))}
+  end
+
+  def handle_event("create_account", %{"account" => params}, socket) do
+    %{business: business, user: owner} = scope = socket.assigns.current_scope
+    role = Map.get(params, "role", "staff")
+
+    cond do
+      not Accounts.sudo_mode?(owner) ->
+        {:noreply,
+         put_flash(
+           socket,
+           :error,
+           "For your security, sign in again before creating an account."
+         )}
+
+      role not in Membership.roles() ->
+        {:noreply, put_flash(socket, :error, "Choose Owner or Staff for the new account.")}
+
+      not match?(
+        {:ok, _remaining},
+        RateLimiter.hit(
+          {:member_accounts, business.id, owner.id},
+          @account_limit,
+          @account_window_seconds
+        )
+      ) ->
+        {:noreply,
+         put_flash(socket, :error, "Too many accounts created just now. Try again in an hour.")}
+
+      true ->
+        create_account(socket, scope, params, role)
     end
   end
 
@@ -174,6 +227,51 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
     end
   end
 
+  defp create_account(socket, %{business: business, user: owner}, params, role) do
+    case Accounts.create_member_account(socket.assigns.current_scope, params) do
+      {:ok, %Membership{user: user}} ->
+        Audit.log_event(:member_account_created, "User", user.id,
+          label: user.email,
+          details: %{"email" => user.email, "username" => user.username, "role" => role}
+        )
+
+        QuantumBilling.SecurityAlerts.admin_event(
+          business,
+          owner,
+          "created an account for #{user.email} as #{role}"
+        )
+
+        {:noreply,
+         socket
+         |> put_flash(
+           :info,
+           "Account created for #{user.email}. Give them the temporary password yourself; " <>
+             "they choose their own the first time they sign in."
+         )
+         |> assign_account_form(Accounts.change_member_account(), "staff")
+         |> load_team()}
+
+      {:error, :email_taken} ->
+        changeset =
+          params
+          |> Map.drop(["password", "password_confirmation"])
+          |> Accounts.change_member_account()
+          |> Ecto.Changeset.add_error(:email, @email_taken_message)
+          |> Map.put(:action, :insert)
+
+        {:noreply, assign_account_form(socket, changeset, role)}
+
+      {:error, :not_owner} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "Only an owner of this business can create accounts.")
+         |> load_team()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, assign_account_form(socket, Map.put(changeset, :action, :insert), role)}
+    end
+  end
+
   # Looked up among the members this page loaded, so an id from elsewhere does nothing.
   defp find_member(socket, user_id) do
     Enum.find(socket.assigns.members, &(to_string(&1.user_id) == user_id))
@@ -249,6 +347,71 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
         </form>
       </.card>
 
+      <.card id="create-account-card" class="mb-3">
+        <h3 class="mb-1 text-sm font-semibold">Create an account</h3>
+        <p class="mb-3 text-xs text-base-content/60">
+          For someone who can't receive an invitation email. The account joins {@current_scope.business.name} only. Give them the temporary password yourself; the first
+          time they sign in they must choose their own, so you won't know it after that.
+        </p>
+
+        <.form
+          for={@account_form}
+          id="create-account-form"
+          phx-change="validate_account"
+          phx-submit="create_account"
+        >
+          <div class="grid gap-x-3 sm:grid-cols-2">
+            <.input
+              field={@account_form[:username]}
+              type="text"
+              label="Username"
+              autocomplete="off"
+              required
+            />
+            <.input
+              field={@account_form[:email]}
+              type="email"
+              label="Email"
+              placeholder="name@company.com"
+              autocomplete="off"
+              required
+            />
+            <.input
+              field={@account_form[:password]}
+              type="password"
+              label="Temporary password"
+              autocomplete="new-password"
+              required
+            />
+            <.input
+              field={@account_form[:password_confirmation]}
+              type="password"
+              label="Confirm temporary password"
+              autocomplete="new-password"
+              required
+            />
+            <.input
+              id="account_role"
+              name="account[role]"
+              type="select"
+              label="Role"
+              value={@account_role}
+              options={[{"Staff", "staff"}, {"Owner", "owner"}]}
+              class={form_select_class() <> " w-full"}
+            />
+          </div>
+
+          <button
+            type="submit"
+            id="create-account-submit"
+            phx-disable-with="Creating…"
+            class={[action_button_class(), "mt-1"]}
+          >
+            <.icon name="hero-user-plus" class="size-4" /> Create account
+          </button>
+        </.form>
+      </.card>
+
       <.card class="mb-3">
         <h3 class="mb-3 text-sm font-semibold">Members</h3>
 
@@ -281,7 +444,11 @@ defmodule QuantumBillingWeb.SettingsLive.Team do
               </td>
 
               <td id={"user-#{user.id}-confirmation"} class="text-xs text-base-content/60">
-                {if user.confirmed_at, do: "Confirmed", else: "Pending"}
+                {cond do
+                  user.password_change_required -> "Must set password"
+                  user.confirmed_at -> "Confirmed"
+                  true -> "Pending"
+                end}
               </td>
 
               <td>

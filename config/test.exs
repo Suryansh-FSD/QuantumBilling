@@ -31,6 +31,9 @@ config :quantum_billing, :tenant_migration_lock, false
 # Calendar requests go to a stub instead of Google or a CalDAV server.
 config :quantum_billing, :calendar_req_options, plug: {Req.Test, QuantumBilling.Calendars}
 
+# Live IRP requests go to a stub instead of the NIC portal.
+config :quantum_billing, :irp_req_options, plug: {Req.Test, QuantumBilling.EInvoice.IRPClient}
+
 # GitHub requests go to a stub, and nothing is cached between tests.
 config :quantum_billing, :github_req_options, plug: {Req.Test, QuantumBilling.GitHub}
 config :quantum_billing, :github_cache, false

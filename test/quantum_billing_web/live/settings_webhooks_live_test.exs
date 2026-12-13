@@ -22,6 +22,7 @@ defmodule QuantumBillingWeb.SettingsLive.WebhooksTest do
 
     test "adds an endpoint and shows its secret once", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/webhooks")
+      assert has_element?(view, "#refresh-webhooks .icon-spin-on-load")
 
       view
       |> form("#webhook-form", %{

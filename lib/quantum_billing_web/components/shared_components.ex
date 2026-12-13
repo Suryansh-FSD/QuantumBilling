@@ -382,8 +382,10 @@ defmodule QuantumBillingWeb.SharedComponents do
   attr :caption_class, :string, default: "mt-2 text-2xs text-base-content/60"
 
   def upi_qr(assigns) do
-    # Read once: this renders per row.
-    organization = QuantumBilling.Settings.get_organization()
+    # Read once: this renders per row. The UPI ID is the one the invoice was issued with.
+    organization =
+      QuantumBilling.Settings.get_organization()
+      |> QuantumBilling.Settings.Organization.with_payee(assigns.invoice)
 
     assigns =
       assigns

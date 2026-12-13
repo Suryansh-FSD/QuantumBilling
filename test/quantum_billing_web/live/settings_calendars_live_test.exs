@@ -57,6 +57,10 @@ defmodule QuantumBillingWeb.SettingsCalendarsLiveTest do
       refute html =~ @password
       assert has_element?(view, "#calendar-disconnect-caldav")
       refute has_element?(view, "#caldav-form")
+
+      # Sync now keeps its icon while loading, so the icon can spin.
+      assert has_element?(view, "#calendar-sync .icon-spin-on-load")
+      refute has_element?(view, "#calendar-sync[phx-disable-with]")
     end
 
     test "an internal CalDAV address stays on the form with an error", %{conn: conn} do

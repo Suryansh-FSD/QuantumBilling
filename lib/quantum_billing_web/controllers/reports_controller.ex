@@ -6,6 +6,7 @@ defmodule QuantumBillingWeb.ReportsController do
 
   plug QuantumBillingWeb.Plugs.RecordExport, "report export" when action in [:export]
 
+  alias QuantumBilling.Accounts.Scope
   alias QuantumBilling.CustomFields
   alias QuantumBilling.Money
   alias QuantumBilling.Reports
@@ -25,12 +26,17 @@ defmodule QuantumBillingWeb.ReportsController do
     "IGST",
     "Cess",
     "Total Tax",
-    "Grand Total"
+    "Grand Total",
+    "Reverse Charge",
+    "RC CGST",
+    "RC SGST",
+    "RC IGST",
+    "RC Cess"
   ]
 
   @doc "Streams the filtered report as CSV, straight from a database cursor."
   def export(conn, params) do
-    filters = filters_from(params)
+    filters = filters_from(params, Scope.vat?(conn.assigns[:current_scope]))
     # One business never holds documents with different decimal places.
     currency = QuantumBilling.Settings.currency_code()
 
@@ -86,14 +92,20 @@ defmodule QuantumBillingWeb.ReportsController do
     conn
   end
 
-  defp filters_from(params) do
-    Reports.default_filters()
-    |> Map.put(:date_range, param(params, "date_range", "This Year"))
+  defp filters_from(params, vat?) do
+    defaults = Reports.default_filters(vat?)
+
+    defaults
+    |> Map.put(:date_range, known_range(param(params, "date_range", nil), defaults.date_range))
     |> Map.put(:report_type, param(params, "report_type", "All Reports"))
     |> Map.put(:client, param(params, "client", "All Clients"))
     |> Map.put(:status, param(params, "status", "All Status"))
     |> Map.put(:gstin, param(params, "gstin", ""))
   end
+
+  # An unknown range, such as a mistyped saved link, gets the business's own
+  # default rather than the calendar year.
+  defp known_range(range, default), do: if(range in Reports.ranges(), do: range, else: default)
 
   defp param(params, key, default) do
     case Map.get(params, key) do
@@ -111,7 +123,7 @@ defmodule QuantumBillingWeb.ReportsController do
   defp sales_register_headers(true) do
     @sales_register_headers
     |> List.replace_at(3, "GSTIN / VAT No.")
-    |> List.insert_at(-3, "VAT")
+    |> List.insert_at(11, "VAT")
   end
 
   defp tax_summary_rows(tax_summary, vat?, currency) do
@@ -149,7 +161,12 @@ defmodule QuantumBillingWeb.ReportsController do
       if(vat?, do: [amount(vat, currency)], else: []) ++
       [
         amount(total_tax, currency),
-        amount(grand_total, currency)
+        amount(grand_total, currency),
+        if(row.reverse_charge, do: "Y", else: "N"),
+        amount(row.rc_cgst, currency),
+        amount(row.rc_sgst, currency),
+        amount(row.rc_igst, currency),
+        amount(row.rc_cess, currency)
       ] ++ CustomFieldComponents.export_cells(definitions, Map.get(row, :custom_fields), currency)
   end
 

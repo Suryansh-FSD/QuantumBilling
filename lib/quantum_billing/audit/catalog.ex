@@ -123,6 +123,7 @@ defmodule QuantumBilling.Audit.Catalog do
      :danger},
     # Team
     {"member_invited", "Invited member", "Team", "hero-user-plus", :create},
+    {"member_account_created", "Created member account", "Team", "hero-user-plus", :create},
     {"invitation_revoked", "Revoked invitation", "Team", "hero-user-minus", :danger},
     {"member_role_changed", "Changed member's role", "Team", "hero-shield-check", :update},
     {"member_removed", "Removed member", "Team", "hero-user-minus", :danger},

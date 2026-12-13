@@ -154,6 +154,14 @@ defmodule QuantumBilling.QuotationsTest do
       assert %{valid_until: [_]} = errors_on(changeset)
     end
 
+    test "rejects a quotation with a blank line rate", %{scope: scope} do
+      params = attrs(%{"items" => %{"0" => item(%{"rate" => ""})}})
+
+      assert {:error, changeset} = Quotations.create_quotation(scope, params)
+      assert %{items: [%{rate: ["can't be blank"]}]} = errors_on(changeset)
+      assert Settings.next_quotation_number(Settings.get_organization()) == "QT-0001"
+    end
+
     test "rejects a quotation with no lines", %{scope: scope} do
       assert {:error, changeset} = Quotations.create_quotation(scope, attrs(%{"items" => %{}}))
       refute changeset.valid?
@@ -498,6 +506,48 @@ defmodule QuantumBilling.QuotationsTest do
         assert Invoices.create_invoice(conversion_params(quotation), quotation_id: quotation.id) ==
                  {:error, :quotation_not_convertible}
       end
+    end
+
+    test "a changed total requires confirmation of the recalculated value", %{scope: scope} do
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"round_to_whole_units" => "false"},
+          :tax
+        )
+
+      quotation =
+        accepted_fixture(scope, %{
+          "items" => %{"0" => item(%{"quantity" => "1", "rate" => "100.55", "tax_rate" => "0"})}
+        })
+
+      {:ok, organization} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"round_to_whole_units" => "true"},
+          :tax
+        )
+
+      next_number = organization.invoice_next_number
+      params = conversion_params(quotation)
+      opts = [quotation_id: quotation.id]
+      totals = %{accepted: {10_055, "INR"}, proposed: {10_100, "INR"}}
+
+      assert {:error, {:quotation_total_changed, ^totals}} = Invoices.create_invoice(params, opts)
+
+      assert {:error, {:quotation_total_changed, ^totals}} =
+               Invoices.create_invoice(params, [
+                 {:confirmed_quotation_total, {10_000, "INR"}} | opts
+               ])
+
+      assert Invoices.list_invoices() == []
+      assert Settings.get_organization().invoice_next_number == next_number
+      assert Quotations.convertible?(quotation)
+
+      assert {:ok, %Invoice{grand_total: 10_100}} =
+               Invoices.create_invoice(params, [
+                 {:confirmed_quotation_total, totals.proposed} | opts
+               ])
     end
 
     test "never takes quotation_id from the params", %{scope: scope} do

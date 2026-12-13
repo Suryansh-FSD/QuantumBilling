@@ -10,7 +10,31 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks},
+  hooks: {
+    ...colocatedHooks,
+    RefreshButton: {
+      mounted() {
+        const updateBusy = () => {
+          const busy =
+            this.el.classList.contains("phx-click-loading") ||
+            this.el.classList.contains("phx-submit-loading")
+
+          this.el.setAttribute("aria-busy", String(busy))
+        }
+
+        this.refreshButtonObserver = new MutationObserver(updateBusy)
+        this.refreshButtonObserver.observe(this.el, {
+          attributes: true,
+          attributeFilter: ["class"],
+        })
+
+        updateBusy()
+      },
+      destroyed() {
+        this.refreshButtonObserver?.disconnect()
+      },
+    },
+  },
 })
 
 // Progress bar on live navigation and form submits.

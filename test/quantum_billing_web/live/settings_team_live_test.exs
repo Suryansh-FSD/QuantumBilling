@@ -246,4 +246,72 @@ defmodule QuantumBillingWeb.SettingsLive.TeamTest do
 
     assert {:error, {:redirect, %{to: "/dashboard"}}} = live(conn, ~p"/settings/team")
   end
+
+  describe "creating an account" do
+    defp account_params(overrides \\ %{}) do
+      Map.merge(
+        %{
+          "username" => unique_username(),
+          "email" => "made@example.com",
+          "password" => "temporary pass 1",
+          "password_confirmation" => "temporary pass 1",
+          "role" => "staff"
+        },
+        overrides
+      )
+    end
+
+    test "sits beside the invite form", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      assert has_element?(view, "#invite-form")
+      assert has_element?(view, "#create-account-form")
+      assert has_element?(view, "#create-account-submit")
+    end
+
+    test "adds the account to this business, waiting for its own password", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      view
+      |> form("#create-account-form", %{"account" => account_params(%{"role" => "owner"})})
+      |> render_submit()
+
+      user = Accounts.get_user_by_email("made@example.com")
+      assert user.password_change_required
+      assert role(user) == "owner"
+      assert has_element?(view, "#user-#{user.id}")
+      assert has_element?(view, "#user-#{user.id}-confirmation", "Must set password")
+      refute render(view) =~ "temporary pass 1"
+    end
+
+    test "refuses an email that already has an account", %{conn: conn} do
+      existing = user_fixture(%{email: "taken@example.com"})
+      {:ok, _} = Accounts.remove_member(Businesses.default!(), existing)
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      html =
+        view
+        |> form("#create-account-form", %{
+          "account" => account_params(%{"email" => "TAKEN@example.com"})
+        })
+        |> render_submit()
+
+      assert html =~ "Use Invite someone to add it"
+      assert role(existing) == nil
+      refute Accounts.get_user_by_email("taken@example.com").password_change_required
+    end
+
+    @tag token_authenticated_at: DateTime.add(DateTime.utc_now(:second), -30, :minute)
+    test "needs a recent sign-in", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/team")
+
+      html =
+        view
+        |> form("#create-account-form", %{"account" => account_params()})
+        |> render_submit()
+
+      assert html =~ "sign in again"
+      refute Accounts.get_user_by_email("made@example.com")
+    end
+  end
 end

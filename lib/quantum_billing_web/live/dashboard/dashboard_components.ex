@@ -8,6 +8,7 @@ defmodule QuantumBillingWeb.DashboardComponents do
   import QuantumBillingWeb.SharedComponents, only: [card: 1]
 
   @doc "Renders a stat card: icon badge, label, value and an optional trend line (`delta_text`)."
+  attr :id, :string, default: nil
   attr :label, :string, required: true
   attr :value, :string, required: true
   attr :icon, :string, required: true
@@ -27,7 +28,7 @@ defmodule QuantumBillingWeb.DashboardComponents do
 
   def stat_card(assigns) do
     ~H"""
-    <.card>
+    <.card id={@id}>
       <div class={[
         "mb-2.5 flex size-7 items-center justify-center rounded-field",
         @icon_class || tone_class(@tone)

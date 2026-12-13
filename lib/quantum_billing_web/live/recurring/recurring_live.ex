@@ -23,8 +23,17 @@ defmodule QuantumBillingWeb.RecurringLive do
      |> assign(:form, to_form(Recurring.change_profile()))
      |> assign(:custom_definitions, CustomFields.active_definitions("recurring_profile"))
      |> assign(:show_modal, false)
+     |> assign(:editing_profile_id, nil)
      |> load_profiles()}
   end
+
+  defp status_message(%{next_run_date: before}, %{status: "Active", next_run_date: next})
+       when before != next do
+    "Profile reactivated. Billing resumes on #{Calendar.strftime(next, "%d %b %Y")}; " <>
+      "the cycles missed while it was paused were skipped."
+  end
+
+  defp status_message(_profile, %{status: status}), do: "Profile status updated to #{status}."
 
   defp load_profiles(socket) do
     %{rows: rows, page: page, has_next?: has_next} =
@@ -66,7 +75,11 @@ defmodule QuantumBillingWeb.RecurringLive do
   end
 
   def handle_event("toggle_modal", _params, socket) do
-    {:noreply, assign(socket, :show_modal, !socket.assigns.show_modal)}
+    if socket.assigns.editing_profile_id do
+      {:noreply, close_modal(socket)}
+    else
+      {:noreply, assign(socket, :show_modal, !socket.assigns.show_modal)}
+    end
   end
 
   def handle_event("save", %{"recurring_profile" => profile_params}, socket) do
@@ -75,22 +88,61 @@ defmodule QuantumBillingWeb.RecurringLive do
         {:noreply,
          socket
          |> put_flash(:info, "Recurring billing profile created successfully!")
-         |> assign(:show_modal, false)
-         |> load_profiles()
-         |> assign(:form, to_form(Recurring.change_profile()))}
+         |> close_modal()
+         |> load_profiles()}
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, assign(socket, :form, to_form(changeset))}
     end
   end
 
+  def handle_event("edit_next_run", %{"id" => id}, socket) do
+    case Recurring.get_profile(id) do
+      nil ->
+        {:noreply, missing_profile(socket)}
+
+      profile ->
+        {:noreply,
+         assign(socket,
+           editing_profile_id: profile.id,
+           # A billing day of 31 is always the month's last day.
+           form:
+             to_form(Recurring.change_profile(%{profile | month_end: profile.billing_day == 31})),
+           show_modal: true
+         )}
+    end
+  end
+
+  def handle_event(
+        "reschedule",
+        %{"recurring_profile" => %{"next_run_date" => date} = params},
+        %{assigns: %{editing_profile_id: id}} = socket
+      )
+      when is_integer(id) do
+    month_end = params["month_end"] == "true"
+
+    with %{} = profile <- Recurring.get_profile(id),
+         {:ok, _profile} <- Recurring.reschedule(profile, date, month_end: month_end) do
+      {:noreply,
+       socket
+       |> put_flash(:info, "Next run date updated.")
+       |> close_modal()
+       |> load_profiles()}
+    else
+      nil -> {:noreply, missing_profile(socket)}
+      {:error, changeset} -> {:noreply, assign(socket, :form, to_form(changeset))}
+    end
+  end
+
+  def handle_event("reschedule", _params, socket), do: {:noreply, socket}
+
   def handle_event("toggle_status", %{"id" => id}, socket) do
     with %{} = profile <- Recurring.get_profile(id),
          new_status = if(profile.status == "Active", do: "Paused", else: "Active"),
-         {:ok, _updated} <- Recurring.update_profile(profile, %{status: new_status}) do
+         {:ok, updated} <- Recurring.update_profile(profile, %{status: new_status}) do
       {:noreply,
        socket
-       |> put_flash(:info, "Profile status updated to #{new_status}.")
+       |> put_flash(:info, status_message(profile, updated))
        |> load_profiles()}
     else
       nil ->
@@ -111,11 +163,11 @@ defmodule QuantumBillingWeb.RecurringLive do
 
   def handle_event("run_now", _params, socket) do
     results = Recurring.process_due_profiles()
-    count = length(results)
+    count = Enum.count(results, &match?({:ok, _}, &1))
 
     {:noreply,
      socket
-     |> put_flash(:info, "Processed #{count} due recurring invoice(s)!")
+     |> put_flash(:info, "Processed #{count} recurring billing profile(s).")
      |> load_profiles()}
   end
 
@@ -136,6 +188,21 @@ defmodule QuantumBillingWeb.RecurringLive do
          |> put_flash(:info, "Recurring profile moved to the Bin.")
          |> load_profiles()}
     end
+  end
+
+  defp close_modal(socket) do
+    assign(socket,
+      show_modal: false,
+      editing_profile_id: nil,
+      form: to_form(Recurring.change_profile())
+    )
+  end
+
+  defp missing_profile(socket) do
+    socket
+    |> put_flash(:error, "That profile no longer exists.")
+    |> close_modal()
+    |> load_profiles()
   end
 
   def render(assigns) do
@@ -199,7 +266,19 @@ defmodule QuantumBillingWeb.RecurringLive do
                 <td class="font-medium">{p.title}</td>
                 <td>{if p.client, do: p.client.name, else: "No Client"}</td>
                 <td><span class="badge badge-ghost text-xs">{p.frequency}</span></td>
-                <td class="font-mono text-xs">{p.next_run_date}</td>
+                <td>
+                  <div class="font-mono text-xs">{p.next_run_date}</div>
+                  <button
+                    type="button"
+                    id={"recurring-reschedule-#{p.id}"}
+                    phx-click={JS.push_focus() |> JS.push("edit_next_run")}
+                    phx-value-id={p.id}
+                    aria-label={"Change date for #{p.title}"}
+                    class="mt-0.5 rounded text-xs font-medium text-primary underline-offset-2 transition-colors hover:text-primary/80 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  >
+                    Change date
+                  </button>
+                </td>
                 <td>
                   <span class={
                     if p.auto_send_email,
@@ -253,23 +332,78 @@ defmodule QuantumBillingWeb.RecurringLive do
         </div>
       </.card>
 
-      <div
+      <.focus_wrap
         :if={@show_modal}
+        id="recurring-profile-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="recurring-profile-dialog-title"
+        phx-window-keydown="toggle_modal"
+        phx-key="escape"
+        phx-remove={if @editing_profile_id, do: JS.pop_focus()}
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       >
         <div class="w-full max-w-lg rounded-2xl border border-base-300 bg-base-100 p-6 shadow-2xl space-y-3">
           <div class="flex items-center justify-between border-b border-base-200 pb-3">
-            <h3 class="text-base font-bold">New Recurring Billing Profile</h3>
+            <h2 id="recurring-profile-dialog-title" class="text-base font-bold">
+              {if @editing_profile_id,
+                do: "Change next run date",
+                else: "New Recurring Billing Profile"}
+            </h2>
             <button
               type="button"
               phx-click="toggle_modal"
+              aria-label="Close recurring profile form"
               class="text-base-content/50 hover:text-base-content"
             >
               <.icon name="hero-x-mark" class="size-5" />
             </button>
           </div>
 
-          <.form for={@form} id="recurring-profile-form" phx-submit="save" class="space-y-3">
+          <.form
+            :if={@editing_profile_id}
+            for={@form}
+            id="recurring-schedule-form"
+            phx-submit="reschedule"
+            phx-mounted={JS.focus(to: "#recurring-schedule-form input[type=date]")}
+            class="space-y-3"
+          >
+            <.input field={@form[:next_run_date]} type="date" label="Next run date" required />
+            <.input
+              field={@form[:month_end]}
+              id="recurring-schedule-month-end"
+              type="checkbox"
+              label="Bill on the last day of the month"
+            />
+            <p class="text-xs text-base-content/70">
+              Saving sets the billing day for future runs to this date's day, even if the date is unchanged. In shorter months, billing runs on the last day. With the last day selected, billing moves to the end of the chosen month and stays on month-end.
+            </p>
+            <div class="flex justify-end gap-2 pt-4 border-t border-base-200">
+              <button
+                type="button"
+                id="recurring-schedule-cancel"
+                phx-click="toggle_modal"
+                class="inline-flex h-8 items-center rounded-lg px-3 text-sm font-medium text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              >
+                Cancel
+              </button>
+              <.button
+                id="recurring-schedule-save"
+                phx-disable-with="Saving…"
+                class="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-sm font-semibold text-primary-content shadow-sm transition hover:bg-primary/90 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
+              >
+                Save date
+              </.button>
+            </div>
+          </.form>
+
+          <.form
+            :if={!@editing_profile_id}
+            for={@form}
+            id="recurring-profile-form"
+            phx-submit="save"
+            class="space-y-3"
+          >
             <div>
               <label class="block text-xs font-semibold mb-1">Profile Title</label>
               <.input
@@ -324,6 +458,12 @@ defmodule QuantumBillingWeb.RecurringLive do
               </div>
             </div>
 
+            <.input
+              field={@form[:month_end]}
+              type="checkbox"
+              label="Bill on the last day of the month"
+            />
+
             <div class="flex items-center gap-2 pt-2">
               <input
                 type="checkbox"
@@ -354,7 +494,7 @@ defmodule QuantumBillingWeb.RecurringLive do
             </div>
           </.form>
         </div>
-      </div>
+      </.focus_wrap>
     </Layouts.app>
     """
   end

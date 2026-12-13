@@ -22,16 +22,14 @@ defmodule QuantumBillingWeb.CalendarComponents do
             calendar do not come back here.
           </p>
         </div>
-        <button
+        <.refresh_button
           :if={@connections["google"] || @connections["caldav"]}
-          type="button"
           id="calendar-sync"
           phx-click="sync_calendars"
-          phx-disable-with="Starting..."
           class={secondary_button()}
         >
-          <.icon name="hero-arrow-path" class="size-4" /> Sync now
-        </button>
+          Sync now
+        </.refresh_button>
       </div>
 
       <div class="mt-4 grid gap-3 lg:grid-cols-3">

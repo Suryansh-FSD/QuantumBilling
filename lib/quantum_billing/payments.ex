@@ -1,6 +1,7 @@
 defmodule QuantumBilling.Payments do
   @moduledoc "Payment links, UPI QR payloads and Razorpay reconciliation."
 
+  alias QuantumBilling.CreditNotes
   alias QuantumBilling.Invoices
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Payments.RazorpayClient
@@ -66,6 +67,18 @@ defmodule QuantumBilling.Payments do
   def open_for_payment?(%Invoice{status: status}),
     do: status not in ["Paid", "Credited", "Cancelled"]
 
+  @doc "The amount required to settle an unpaid invoice, in its currency's minor units."
+  def payable_amount(%Invoice{id: nil, grand_total: total}), do: total || 0
+  def payable_amount(%Invoice{} = invoice), do: CreditNotes.creditable(invoice)
+
+  @doc "The settled balance, including the original total for legacy payment records."
+  def settled_amount(%Invoice{} = invoice), do: invoice.settled_amount || invoice.grand_total || 0
+
+  @doc "Whether a saved Razorpay link still represents the balance."
+  def current_payment_link?(%Invoice{} = invoice, payable_amount) do
+    (invoice.razorpay_payment_link_amount || invoice.grand_total || 0) == payable_amount
+  end
+
   @doc "Whether Razorpay and UPI can collect this invoice: they take INR only."
   def online_payable?(%Invoice{currency: currency}), do: currency in [nil, "INR"]
 
@@ -76,41 +89,133 @@ defmodule QuantumBilling.Payments do
   @doc """
   Generates a dynamic payment link and UPI QR payload for an invoice.
 
-  Refused with `:already_paid`, `:credited`, `:cancelled` or `:unsupported_currency`.
+  A link for an amount that is no longer due is replaced by a new one, and the
+  old one is cancelled in Razorpay. Refused with `:already_paid`, `:credited`,
+  `:cancelled` or `:unsupported_currency`.
   """
-  def generate_payment_link(%Invoice{} = invoice) do
+  def generate_payment_link(%Invoice{id: nil}), do: {:error, :not_found}
+
+  def generate_payment_link(%Invoice{id: id}) do
+    Repo.transact(fn ->
+      from(i in Invoice.kept(), where: i.id == ^id, lock: "FOR UPDATE")
+      |> Repo.one()
+      |> generate_locked_payment_link()
+    end)
+  end
+
+  defp generate_locked_payment_link(nil), do: {:error, :not_found}
+
+  defp generate_locked_payment_link(invoice) do
     cond do
-      invoice.status == "Paid" -> {:error, :already_paid}
-      invoice.status == "Credited" -> {:error, :credited}
-      invoice.status == "Cancelled" -> {:error, :cancelled}
-      not online_payable?(invoice) -> {:error, :unsupported_currency}
-      true -> create_payment_link(invoice)
+      invoice.status == "Paid" ->
+        {:error, :already_paid}
+
+      invoice.status == "Credited" ->
+        {:error, :credited}
+
+      invoice.status == "Cancelled" ->
+        {:error, :cancelled}
+
+      not online_payable?(invoice) ->
+        {:error, :unsupported_currency}
+
+      true ->
+        amount = payable_amount(invoice)
+
+        cond do
+          present?(invoice.razorpay_payment_url) and current_payment_link?(invoice, amount) ->
+            {:ok, invoice}
+
+          present?(invoice.razorpay_payment_link_id) or present?(invoice.razorpay_payment_url) ->
+            replace_payment_link(invoice, amount)
+
+          true ->
+            create_payment_link(invoice, amount, invoice.invoice_number, %{})
+        end
     end
   end
 
-  defp create_payment_link(invoice) do
-    case RazorpayClient.create_payment_link(invoice) do
-      {:ok, %{link_id: link_id, short_url: url}} ->
-        changeset =
-          Ecto.Changeset.change(invoice, %{
-            razorpay_payment_link_id: link_id,
-            razorpay_payment_url: url
-          })
+  defp create_payment_link(invoice, amount, reference, audit_details) do
+    with {:ok, %{link_id: link_id, short_url: url}} <-
+           RazorpayClient.create_payment_link(invoice, amount, reference),
+         {:ok, updated} <-
+           Repo.update(
+             Ecto.Changeset.change(invoice,
+               razorpay_payment_link_id: link_id,
+               razorpay_payment_url: url,
+               razorpay_payment_link_amount: amount
+             )
+           ) do
+      Audit.log_event(:generate_payment_link, "Invoice", updated.id,
+        details: Map.put(audit_details, :payment_link, url)
+      )
 
-        case Repo.update(changeset) do
-          {:ok, updated} ->
-            Audit.log_event(:generate_payment_link, "Invoice", updated.id,
-              details: %{payment_link: url}
-            )
+      {:ok, updated}
+    end
+  end
 
-            {:ok, updated}
+  # The old link is cancelled once the new one is saved. Until Razorpay has
+  # cancelled it, a payment on it is refused as an unknown link.
+  defp replace_payment_link(invoice, amount) do
+    old_link_id = invoice.razorpay_payment_link_id
 
-          {:error, cs} ->
-            {:error, cs}
-        end
+    with {:ok, updated} <-
+           create_payment_link(invoice, amount, replacement_reference(invoice), %{
+             replaced_payment_link: old_link_id
+           }),
+         {:ok, _job} <- cancel_old_link(invoice) do
+      {:ok, updated}
+    end
+  end
 
-      {:error, reason} ->
-        {:error, reason}
+  # Razorpay refuses a reference it has seen, even on a cancelled link, so a
+  # replacement takes one made from the link it replaces: new for every
+  # replacement, and the same when a lost response is retried, so the link
+  # Razorpay already made is found instead of a second one.
+  defp replacement_reference(invoice) do
+    old = invoice.razorpay_payment_link_id || invoice.razorpay_payment_url
+    suffix = :sha256 |> :crypto.hash(old) |> Base.encode16(case: :lower) |> binary_part(0, 8)
+    # Razorpay takes at most 40 characters.
+    String.slice(invoice.invoice_number, 0, 31) <> "-" <> suffix
+  end
+
+  # A link without a URL was already withdrawn by retire_stale_payment_link/2.
+  defp cancel_old_link(
+         %Invoice{razorpay_payment_link_id: link_id, razorpay_payment_url: url} = invoice
+       ) do
+    if present?(link_id) and present?(url),
+      do: queue_link_cancel(invoice, link_id),
+      else: {:ok, :nothing_to_cancel}
+  end
+
+  defp queue_link_cancel(invoice, link_id) do
+    %{"invoice_id" => invoice.id, "link_id" => link_id}
+    |> QuantumBilling.Workers.PaymentLinkCancelWorker.new()
+    |> Oban.insert()
+  end
+
+  @doc """
+  Withdraws an unpaid invoice's payment link once `balance` is no longer its
+  amount, as after a credit or debit note, and cancels it in Razorpay. A fully
+  credited invoice loses its link too: nothing is owed on it.
+
+  Call it inside the transaction that changes the balance, with the invoice
+  locked. The link id is kept, so a payment that still arrives on the old link
+  is matched and refused; the next payment link is a new one. Returns
+  `{:ok, updated_invoice}`, or `{:ok, nil}` when there is nothing to withdraw.
+  """
+  def retire_stale_payment_link(%Invoice{} = invoice, balance) when is_integer(balance) do
+    link_id = invoice.razorpay_payment_link_id
+
+    if invoice.status not in ["Paid", "Cancelled"] and present?(link_id) and
+         present?(invoice.razorpay_payment_url) and not current_payment_link?(invoice, balance) do
+      with {:ok, updated} <-
+             invoice |> Ecto.Changeset.change(razorpay_payment_url: nil) |> Repo.update(),
+           {:ok, _job} <- queue_link_cancel(updated, link_id) do
+        {:ok, updated}
+      end
+    else
+      {:ok, nil}
     end
   end
 
@@ -125,7 +230,7 @@ defmodule QuantumBilling.Payments do
     payment_link = get_in(payload, ["payment_link", "entity"]) || %{}
     payment = get_in(payload, ["payment", "entity"]) || %{}
 
-    ref_id = payment_link["reference_id"]
+    ref_id = link_invoice_number(payment_link)
     payment_id = payment["id"] || payment_link["id"]
 
     received = %{
@@ -134,12 +239,12 @@ defmodule QuantumBilling.Payments do
       link_id: payment_link["id"]
     }
 
-    with %Invoice{} = invoice <- ref_id && invoice_for_payment(ref_id),
-         :ok <- verify_payment(invoice, received, payment_id) do
-      reconcile_payment(invoice, payment_id)
-    else
-      nil -> {:error, :invoice_not_found}
-      {:error, _reason} = error -> error
+    case ref_id && invoice_for_payment(ref_id) do
+      %Invoice{} = invoice ->
+        settle_payment(invoice, payment_id, [], &verify_payment(&1, received, payment_id))
+
+      nil ->
+        {:error, :invoice_not_found}
     end
   end
 
@@ -148,16 +253,24 @@ defmodule QuantumBilling.Payments do
     received = %{amount: payment["amount"], currency: payment["currency"]}
 
     with number when is_binary(number) <- captured_invoice_number(payment),
-         %Invoice{} = invoice <- invoice_for_payment(number),
-         :ok <- verify_payment(invoice, received, payment["id"]) do
-      reconcile_payment(invoice, payment["id"])
+         %Invoice{} = invoice <- invoice_for_payment(number) do
+      payment_id = payment["id"]
+      settle_payment(invoice, payment_id, [], &verify_payment(&1, received, payment_id))
     else
-      {:error, _reason} = error -> error
       _not_found -> {:error, :invoice_not_found}
     end
   end
 
   def process_razorpay_webhook(_other), do: {:ok, :ignored}
+
+  # A replacement link's reference is not the invoice number, so the number in
+  # the link's notes comes first. Razorpay sends empty notes as a list.
+  defp link_invoice_number(payment_link) do
+    case payment_link["notes"] do
+      %{"invoice_number" => number} when is_binary(number) and number != "" -> number
+      _no_notes -> payment_link["reference_id"]
+    end
+  end
 
   # The notes set on the payment link name the invoice exactly; the description
   # is free text, so it is only a fallback, and the amount check still applies.
@@ -186,11 +299,15 @@ defmodule QuantumBilling.Payments do
   defp verify_payment(%Invoice{status: "Paid"}, _received, _payment_id), do: :ok
 
   defp verify_payment(%Invoice{} = invoice, received, payment_id) do
-    expected_amount = invoice.grand_total || 0
+    expected_amount = payable_amount(invoice)
     expected_currency = invoice.currency || "INR"
     ceiling = expected_amount + div(expected_amount * @overpayment_tolerance_percent, 100)
 
     cond do
+      present?(invoice.razorpay_payment_link_id) and
+          not current_payment_link?(invoice, expected_amount) ->
+        reject_payment(invoice, :stale_payment_link, received, payment_id)
+
       not is_integer(received.amount) or received.amount < expected_amount or
           received.amount > ceiling ->
         reject_payment(invoice, :amount_mismatch, received, payment_id)
@@ -213,7 +330,7 @@ defmodule QuantumBilling.Payments do
       details: %{
         reason: reason,
         payment_id: payment_id,
-        expected_amount: invoice.grand_total || 0,
+        expected_amount: payable_amount(invoice),
         expected_currency: invoice.currency || "INR",
         received_amount: received.amount,
         received_currency: received.currency,
@@ -300,12 +417,16 @@ defmodule QuantumBilling.Payments do
   """
   def record_payment(%Invoice{} = invoice, reference, amount, audit_opts \\ [])
       when is_binary(reference) and is_integer(amount) do
+    settle_payment(invoice, "ext:" <> reference, audit_opts, &verify_offline(&1, amount))
+  end
+
+  defp verify_offline(invoice, amount) do
     cond do
       invoice.status == "Paid" -> {:error, :already_paid}
       invoice.status == "Credited" -> {:error, :credited}
       invoice.status == "Cancelled" -> {:error, :cancelled}
-      amount < (invoice.grand_total || 0) -> {:error, :partial_payment}
-      true -> reconcile_payment(invoice, "ext:" <> reference, audit_opts)
+      amount < payable_amount(invoice) -> {:error, :partial_payment}
+      true -> :ok
     end
   end
 
@@ -327,11 +448,20 @@ defmodule QuantumBilling.Payments do
     do: {:error, :invoice_credited}
 
   def reconcile_payment(%Invoice{} = invoice, payment_id, audit_opts) do
-    case mark_paid(invoice, payment_id) do
+    settle_payment(invoice, payment_id, audit_opts, fn _current -> :ok end)
+  end
+
+  defp settle_payment(invoice, payment_id, audit_opts, verify) do
+    case mark_paid(invoice, payment_id, verify) do
+      {:ok, {:rejected, reason}} ->
+        {:error, reason}
+
       {:ok, {:already_paid, current}} ->
         {:ok, current}
 
       {:ok, updated} ->
+        amount = settled_amount(updated)
+
         Audit.log_event(
           :payment_received,
           "Invoice",
@@ -341,8 +471,7 @@ defmodule QuantumBilling.Payments do
               details: %{
                 payment_id: payment_id,
                 # Whole units, as older entries in the log hold.
-                amount:
-                  div(updated.grand_total || 0, QuantumBilling.Currency.unit(updated.currency))
+                amount: div(amount, QuantumBilling.Currency.unit(updated.currency))
               }
             ]
         )
@@ -361,7 +490,7 @@ defmodule QuantumBilling.Payments do
           kind: "payment",
           severity: "success",
           title: "Payment received for #{updated.invoice_number}",
-          body: "#{updated.client_name} · #{Format.money(updated.grand_total, updated.currency)}",
+          body: "#{updated.client_name} · #{Format.money(amount, updated.currency)}",
           path: "/invoices/#{updated.id}",
           dedupe_key: "payment:#{payment_id || "invoice-#{updated.id}"}"
         })
@@ -370,7 +499,7 @@ defmodule QuantumBilling.Payments do
           invoice_number: updated.invoice_number,
           invoice_id: updated.id,
           # Whole units (rupees, dinars), as integrations have always received it.
-          amount: div(updated.grand_total, QuantumBilling.Currency.unit(updated.currency)),
+          amount: div(amount, QuantumBilling.Currency.unit(updated.currency)),
           payment_id: payment_id,
           client_name: updated.client_name
         })
@@ -382,32 +511,44 @@ defmodule QuantumBilling.Payments do
     end
   end
 
-  # The row is locked and its status read again, so an invoice cancelled since
-  # `invoice` was loaded is not marked paid. cancel_invoice/3 takes the same lock.
-  defp mark_paid(%Invoice{id: id} = invoice, payment_id) do
+  # CreditNotes takes the same invoice lock before it inserts a note, so
+  # verification and settlement use one balance. A rejected gateway payment
+  # still commits its audit entry and notification.
+  defp mark_paid(%Invoice{id: id}, payment_id, verify) do
     Repo.transaction(fn ->
-      case Repo.one(from(i in Invoice, where: i.id == ^id, lock: "FOR UPDATE", select: i.status)) do
+      case Repo.one(from(i in Invoice, where: i.id == ^id, lock: "FOR UPDATE")) do
         nil ->
           Repo.rollback(:invoice_not_found)
 
-        "Paid" ->
-          {:already_paid, Repo.get!(Invoice, id)}
-
-        "Cancelled" ->
-          Repo.rollback(:invoice_cancelled)
-
-        "Credited" ->
-          Repo.rollback(:invoice_credited)
-
-        _payable ->
-          invoice
-          |> Ecto.Changeset.change(%{status: "Paid", razorpay_payment_id: payment_id})
-          |> Repo.update()
-          |> case do
-            {:ok, updated} -> updated
-            {:error, changeset} -> Repo.rollback(changeset)
+        invoice ->
+          case verify.(invoice) do
+            :ok -> settle_locked(invoice, payment_id)
+            {:error, reason} -> {:rejected, reason}
           end
       end
     end)
+  end
+
+  defp settle_locked(%Invoice{status: "Paid"} = invoice, _payment_id),
+    do: {:already_paid, invoice}
+
+  defp settle_locked(%Invoice{status: "Cancelled"}, _payment_id),
+    do: Repo.rollback(:invoice_cancelled)
+
+  defp settle_locked(%Invoice{status: "Credited"}, _payment_id),
+    do: Repo.rollback(:invoice_credited)
+
+  defp settle_locked(invoice, payment_id) do
+    invoice
+    |> Ecto.Changeset.change(
+      status: "Paid",
+      razorpay_payment_id: payment_id,
+      settled_amount: payable_amount(invoice)
+    )
+    |> Repo.update()
+    |> case do
+      {:ok, updated} -> updated
+      {:error, changeset} -> Repo.rollback(changeset)
+    end
   end
 end

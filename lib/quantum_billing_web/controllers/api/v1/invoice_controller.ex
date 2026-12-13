@@ -75,7 +75,7 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
 
   @doc """
   `POST /invoices/:id/payments`: a payment received outside the gateway. The
-  amount must cover the invoice; see `QuantumBilling.Payments.record_payment/4`.
+  amount must cover the invoice balance; see `QuantumBilling.Payments.record_payment/4`.
   """
   def record_payment(conn, %{"id" => id}) do
     Idempotency.run(conn, fn ->
@@ -88,6 +88,9 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
            api_key: conn.assigns.api_key
          })}
       else
+        {:error, :invoice_not_found} ->
+          not_found_body()
+
         {:invoice, nil} ->
           not_found_body()
 
@@ -103,7 +106,7 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
         {:error, :partial_payment} ->
           validation_failed(%{
             "amount" => [
-              "must cover the invoice's grand total; partial payments are not supported"
+              "must cover the invoice balance after credit and debit notes"
             ]
           })
 

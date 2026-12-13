@@ -357,14 +357,14 @@ Queues share the Repo connection pool with web requests:
 | `webhooks` | 10 | Outgoing endpoint delivery |
 | `maintenance` | 2 | Retention, compliance reminders and calendar sync |
 
-Cron is evaluated in UTC:
+Cron is evaluated in UTC. The three business sweeps run every 15 minutes, and each queues only the businesses whose own clock has just reached the job's time of day, so every business gets them once a day at the same local time, daylight saving included:
 
-| UTC schedule | Job |
+| Schedule | Job |
 | --- | --- |
-| Daily 01:30 | Recurring billing sweep |
-| Daily 02:00 | Audit/delivery/webhook retention |
-| Daily 02:30 | Compliance reminder sweep |
-| Daily 03:00 | Calendar sync sweep |
+| Daily 07:00, business time | Recurring billing sweep |
+| Daily 08:00, business time | Compliance reminder sweep |
+| Daily 08:30, business time | Calendar sync sweep |
+| Daily 02:00 UTC | Audit/delivery/webhook retention |
 | Weekly | Oban job-table reindexing |
 
 Oban leader election coordinates Cron across nodes. The pruner removes completed job history after seven days; Lifeline rescues jobs stuck executing after 30 minutes. Audit retention comes from settings, and email/webhook ledger retention is 90 days in the maintenance worker. See individual worker modules for retry/backoff and uniqueness rules.

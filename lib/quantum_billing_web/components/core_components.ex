@@ -442,6 +442,40 @@ defmodule QuantumBillingWeb.CoreComponents do
     """
   end
 
+  @doc """
+  Renders a button whose action refreshes, syncs or retries something.
+
+  Its arrow icon spins only while this button's own click is loading, and
+  `aria-busy` follows the same state. Pass the button's look in `class`, plus
+  the usual `phx-click`.
+
+  ## Examples
+
+      <.refresh_button id="refresh-webhooks" phx-click="refresh" class={secondary_button_class()}>
+        Refresh
+      </.refresh_button>
+  """
+  attr :id, :string, required: true, doc: "needed by the RefreshButton hook"
+  attr :class, :any, required: true
+  attr :rest, :global
+  slot :inner_block, required: true
+
+  def refresh_button(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={@id}
+      class={@class}
+      aria-busy="false"
+      phx-hook="RefreshButton"
+      {@rest}
+    >
+      <.icon name="hero-arrow-path" class="size-4 icon-spin-on-load" />
+      {render_slot(@inner_block)}
+    </button>
+    """
+  end
+
   ## JS Commands
 
   def show(js \\ %JS{}, selector) do

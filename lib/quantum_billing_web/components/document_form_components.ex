@@ -308,6 +308,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                   </select>
                 </td>
 
+                <%!-- A bare input like its neighbours: no wrapper margin, no typing delay. --%>
                 <td class="py-2 pr-2 align-top">
                   <input
                     type="number"
@@ -316,8 +317,16 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                     id={item_f[:rate].id}
                     name={item_f[:rate].name}
                     value={money_input(item_f[:rate].value, @currency)}
-                    class={form_input_class()}
+                    aria-label="Unit rate"
+                    aria-invalid={rate_errors(item_f) != [] && "true"}
+                    class={[form_input_class(), rate_errors(item_f) != [] && form_error_class()]}
                   />
+                  <p
+                    :for={msg <- rate_errors(item_f)}
+                    class="qb-field-error mt-1 flex items-center gap-1 text-2xs text-error"
+                  >
+                    <.icon name="hero-exclamation-circle" class="size-3.5 shrink-0" /> {msg}
+                  </p>
                 </td>
 
                 <td :if={@vat?} class="py-2 pr-2 align-top">
@@ -904,6 +913,13 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
 
   defp selected_rate?(item_f, rate),
     do: to_string(item_f[:tax_rate_id].value) == to_string(rate.id)
+
+  # A line's rate errors, shown once the rate has been touched or the form submitted.
+  defp rate_errors(item_f) do
+    if Phoenix.Component.used_input?(item_f[:rate]),
+      do: Enum.map(item_f[:rate].errors, &translate_error/1),
+      else: []
+  end
 
   defp vat_note(%{reverse_charge: true}),
     do: "Reverse charge — the customer accounts for the VAT."

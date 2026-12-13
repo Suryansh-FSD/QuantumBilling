@@ -78,15 +78,14 @@ defmodule QuantumBilling.Zatca do
   QR code the same on every copy.
   """
   def timestamp(%Invoice{} = invoice) do
-    offset = Compliance.utc_offset(@timezone)
-    created = created_at(invoice)
-    local = Compliance.local_time(created, @timezone)
+    local = Compliance.local_time(created_at(invoice), @timezone)
     date = invoice.invoice_date || NaiveDateTime.to_date(local)
 
     date
     |> NaiveDateTime.new!(NaiveDateTime.to_time(local))
-    |> NaiveDateTime.add(-offset, :second)
-    |> NaiveDateTime.truncate(:second)
+    |> Compliance.from_local(@timezone)
+    |> DateTime.truncate(:second)
+    |> DateTime.to_naive()
     |> NaiveDateTime.to_iso8601()
     |> Kernel.<>("Z")
   end
@@ -100,8 +99,8 @@ defmodule QuantumBilling.Zatca do
 
   defp created_at(%Invoice{invoice_date: %Date{} = date}) do
     date
-    |> DateTime.new!(~T[00:00:00], "Etc/UTC")
-    |> DateTime.add(-Compliance.utc_offset(@timezone), :second)
+    |> NaiveDateTime.new!(~T[00:00:00])
+    |> Compliance.from_local(@timezone)
   end
 
   defp created_at(_invoice), do: DateTime.utc_now(:second)

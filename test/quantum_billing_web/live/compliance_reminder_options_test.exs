@@ -140,6 +140,25 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
       assert [_only] = Compliance.list_tasks(scope)
     end
 
+    test "a same-title one-off reminder does not cause the series to stop", %{scope: scope} do
+      monthly = create(scope, %{"repeat" => "monthly", "notes" => "Office rent"})
+      next_due = Compliance.next_due_date(monthly.due_date, "monthly")
+
+      create(scope, %{"due_date" => Date.to_iso8601(next_due), "notes" => "Storage rent"})
+
+      assert {:ok, done} = Compliance.complete_task(scope, monthly)
+      assert done.repeat_scheduled_at == done.completed_at
+      assert {:ok, ^done} = Compliance.complete_task(scope, monthly)
+      assert {:ok, reopened} = Compliance.reopen_task(scope, done)
+      assert {:ok, _done_again} = Compliance.complete_task(scope, reopened)
+
+      assert [
+               %{status: "done"},
+               %{due_date: ^next_due, status: "open", repeat: "monthly", notes: "Office rent"},
+               %{due_date: ^next_due, status: "open", repeat: "none", notes: "Storage rent"}
+             ] = Enum.sort_by(Compliance.list_tasks(scope), &{&1.due_date, &1.notes})
+    end
+
     test "next due dates" do
       date = ~D[2027-01-31]
 

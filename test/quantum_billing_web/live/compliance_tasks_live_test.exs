@@ -160,6 +160,14 @@ defmodule QuantumBillingWeb.ComplianceTasksLiveTest do
       refute render(view) =~ "No GST registration on file"
     end
 
+    test "the table's scroll box contains its rows' screen-reader labels", %{conn: conn} do
+      view = add_task(conn)
+
+      # Rows carry absolutely positioned sr-only labels ("Also by email"). Unless the
+      # scroll box is positioned, they escape it and add blank space below the page.
+      assert has_element?(view, "#compliance-tasks-table.relative")
+    end
+
     test "the category tab narrows tasks too", %{conn: conn, scope: scope} do
       view = add_task(conn, %{"category" => "payments"})
       [task] = stored(scope)

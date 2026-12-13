@@ -208,14 +208,16 @@ Oban stores work in PostgreSQL. Queue concurrency is configured in [`config/conf
 | `ComplianceReminderWorker` | `maintenance` / 3 | Creates deduplicated deadline notifications using the enabled flag and lead-day setting. |
 | `UploadSweepWorker` | `maintenance` / 3 | Deletes uploaded images that no business uses: not a logo, a recorded design asset, or an image in a template, invoice or quotation design. It reads every business, archived ones included, before deleting anything, and keeps files written in the last 24 hours. |
 
-Cron is inserted by the Oban leader. Schedules in the source are UTC; the corresponding India times are shown for operators:
+Cron is inserted by the Oban leader and evaluated in UTC. The business sweeps run at a time of day on each business's own clock: Cron starts them every 15 minutes, and the sweep queues only the businesses whose local time is in the quarter hour from the worker's `local_time:` (see `QuantumBilling.Worker`). Sweeps started by hand or in tests queue every business.
 
-| Task | Cron | UTC | Asia/Kolkata |
-| --- | --- | --- | --- |
-| Recurring invoice sweep | `30 1 * * *` | 01:30 daily | 07:00 daily |
-| Audit/ledger retention | `0 2 * * *` | 02:00 daily | 07:30 daily |
-| Compliance reminders | `30 2 * * *` | 02:30 daily | 08:00 daily |
-| Unused upload sweep | `0 4 * * 0` | 04:00 Sunday | 09:30 Sunday |
+| Task | Cron | Runs at |
+| --- | --- | --- |
+| Recurring invoice sweep | `*/15 * * * *` | 07:00 daily, business time |
+| Compliance reminders | `*/15 * * * *` | 08:00 daily, business time |
+| Calendar sync | `*/15 * * * *` | 08:30 daily, business time |
+| Task reminders with a time | `*/15 * * * *` | Every 15 minutes |
+| Audit/ledger retention | `0 2 * * *` | 02:00 daily, UTC |
+| Unused upload sweep | `0 4 * * 0` | 04:00 Sunday, UTC |
 
 Other plugins prune completed jobs after seven days, rescue jobs left executing for 30 minutes, and reindex Oban weekly. Tests use Oban inline mode. The first three cron entries are sweeps: Oban inserts each with no business, and the worker queues one copy per active business, so a failure in one business is retried without repeating the others. The recurring sweep then fans out again, one job per due profile, each carrying the same business. The upload sweep is one job for the whole installation, because every business stores its images in the same directory.
 
@@ -267,7 +269,7 @@ The rate limiter is ETS-backed and local to each running BEAM node; it is not a 
 
 The Security form's IP allowlist, session timeout and mandatory two-factor values apply to the whole installation. `Settings.with_installation_rules/1` loads effective values into the form, and a security-section save updates `InstallationSettings` in the same transaction as the business settings row. Audit retention remains a business setting.
 
-The presence of these controls describes implemented mechanisms, not an independent security assessment. Two gaps are known: the backup restore event on the Settings page has no owner check of its own (the download route does), and the incoming Razorpay signature secret is installation-wide rather than per business.
+The presence of these controls describes implemented mechanisms, not an independent security assessment. Backup download and restore are both owner-only. Each business verifies incoming Razorpay webhooks with its own signing secret (`Payments.webhook_secret/1`); the `RAZORPAY_WEBHOOK_SECRET` environment variable is only a fallback for the first business, which the legacy webhook path without a business slug serves.
 
 ## Assets and user interface implementation
 

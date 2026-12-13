@@ -169,7 +169,7 @@ the business later switches. Write bodies follow the business's current regime:
 **Reverse charge under GST** (CGST Act section 9(3), IGST Act section 5(3)):
 the recipient pays the tax to the government, so the invoice charges none.
 `amounts.cgst`, `sgst`, `igst` and `cess` are 0 and `grand_total` is the
-taxable value plus round-off, which is what a payment link asks for. The tax
+taxable value plus round-off. Payment links apply any notes to that total. The tax
 the recipient pays is in `amounts.rc_cgst`, `rc_sgst`, `rc_igst` and `rc_cess`;
 the document prints it with the Rule 46(p) note "Tax payable on reverse charge
 basis: Yes", and GSTR-1 and the e-invoice report it with the reverse-charge
@@ -361,7 +361,7 @@ accounting system has matched, for example. Needs `invoices:payments`.
 {"reference": "NEFT-HDFC-0042", "amount": 1180000}
 ```
 
-`amount` is minor units of the invoice's currency and must cover the invoice's `grand_total`; partial payments
+`amount` is minor units of the invoice's currency and must cover the invoice balance after credit and debit notes; partial payments
 are refused (422) rather than recorded as paid in full. The invoice becomes
 **Paid**, the customer gets a receipt, and `invoice.paid` is sent to webhooks,
 exactly as for a gateway payment. 409 `already_paid`, `cancelled` or `credited`
@@ -426,6 +426,18 @@ existed keep their older, longer numbers. `date` (`YYYY-MM-DD`) is the day the n
 in the business's timezone; GSTR-1 reports the note in that date's month. A
 request is refused with `422` if the business's series would produce a number
 over 16 characters.
+
+### `GET /api/v1/credit-notes/:id/pdf`
+
+Download a credit or debit note with `credit_notes:read` and
+`Accept: application/pdf`. The PDF shows the note's date, status, reason,
+amounts, GST or VAT breakdown, reverse-charge details when applicable, and
+the original invoice reference. It includes the supplier's name, billing address
+and tax number and the recipient's billing name and tax number. The recipient's
+billing address is included only when the key also has `clients:read`. Email and
+phone are omitted. Missing notes and notes on invoices in the Bin return
+`404 not_found`. If the renderer cannot generate the PDF, the response is JSON
+with `503 pdf_unavailable`.
 
 ### `GET /api/v1/quotations` · `GET /api/v1/quotations/:id`
 

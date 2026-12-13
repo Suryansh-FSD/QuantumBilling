@@ -43,11 +43,18 @@ defmodule QuantumBillingWeb.Router do
   # Server-to-server API with a bearer key: no session, CSRF or CORS.
   # Order matters: https, then the key, then the per-key rate limit.
   pipeline :api_v1 do
-    plug :accepts, ["json"]
     plug QuantumBillingWeb.Plugs.ApiResponseHeaders
     plug QuantumBillingWeb.Plugs.ApiRequireHttps
     plug QuantumBillingWeb.Plugs.ApiAuth
     plug QuantumBillingWeb.Plugs.ApiRateLimit
+  end
+
+  pipeline :api_v1_json do
+    plug :accepts, ["json"]
+  end
+
+  pipeline :api_v1_document do
+    plug :accepts, ["pdf", "json"]
   end
 
   # Calendar apps send no cookies: the URL token is the access control, rate limited.
@@ -253,9 +260,15 @@ defmodule QuantumBillingWeb.Router do
     get "/calendar/:slug/:token", CalendarFeedController, :show
   end
 
-  # Before "/api" and the catch-all, so every /api/v1 path answers JSON after the key check.
   scope "/api/v1", QuantumBillingWeb.API.V1 do
-    pipe_through :api_v1
+    pipe_through [:api_v1_document, :api_v1]
+
+    get "/credit-notes/:id/pdf", CreditNoteController, :download
+  end
+
+  # Keep the API catch-all after the document download route.
+  scope "/api/v1", QuantumBillingWeb.API.V1 do
+    pipe_through [:api_v1_json, :api_v1]
 
     get "/me", MeController, :show
     get "/invoices", InvoiceController, :index
@@ -315,6 +328,8 @@ defmodule QuantumBillingWeb.Router do
       live "/users/profile", UserLive.Profile, :show
       live "/users/settings", UserLive.Settings, :edit
       live "/users/settings/confirm-email/:token", UserLive.Settings, :confirm_email
+      # The only page an account on an owner-given temporary password can open.
+      live "/users/set-password", UserLive.SetPassword, :edit
       # Signed in, but no business chosen yet.
       live "/onboarding", OnboardingLive, :show
       live "/businesses", BusinessPickerLive, :index
@@ -322,6 +337,7 @@ defmodule QuantumBillingWeb.Router do
     end
 
     post "/users/update-password", UserSessionController, :update_password
+    post "/users/set-password", UserSessionController, :set_initial_password
     # A controller, not an event: only an HTTP response can write the session.
     post "/businesses/:id/switch", BusinessController, :switch
   end

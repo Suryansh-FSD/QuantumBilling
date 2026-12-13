@@ -159,4 +159,37 @@ defmodule QuantumBillingWeb.AuditLogsLiveTest do
 
     assert {:error, {:redirect, %{to: "/dashboard"}}} = live(conn, ~p"/settings/audit-logs")
   end
+
+  test "a London business sees each entry at the offset of its own season", %{conn: conn} do
+    {:ok, _org} =
+      QuantumBilling.Settings.update_section(
+        QuantumBilling.Settings.get_organization(),
+        %{"company_name" => "Thames Ltd", "timezone" => "Europe/London"},
+        :general
+      )
+
+    winter = logged_at(~U[2026-01-15 09:00:00Z], "INV-WINTER")
+    summer = logged_at(~U[2026-07-15 09:00:00Z], "INV-SUMMER")
+
+    {:ok, view, _html} = live(conn, ~p"/settings/audit-logs?from=2026-01-01&to=2026-12-31")
+
+    assert render(element(view, "#audit-row-#{winter.id}")) =~ "09:00"
+    assert render(element(view, "#audit-row-#{summer.id}")) =~ "10:00"
+
+    # The 15 July filter starts at local midnight, 23:00 UTC on the 14th.
+    late = logged_at(~U[2026-07-14 23:30:00Z], "INV-LATE")
+    {:ok, view, _html} = live(conn, ~p"/settings/audit-logs?from=2026-07-15&to=2026-07-15")
+
+    assert has_element?(view, "#audit-row-#{late.id}")
+    assert has_element?(view, "#audit-row-#{summer.id}")
+    refute has_element?(view, "#audit-row-#{winter.id}")
+  end
+
+  defp logged_at(at, label) do
+    {:ok, log} = Audit.log_event(:invoice_updated, "Invoice", 1, label: label)
+
+    log
+    |> Ecto.Changeset.change(inserted_at: at)
+    |> QuantumBilling.Repo.update!()
+  end
 end
