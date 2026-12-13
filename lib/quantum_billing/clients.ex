@@ -150,7 +150,7 @@ defmodule QuantumBilling.Clients do
       query,
       [c],
       ilike(c.name, ^pattern) or ilike(c.gstin, ^pattern) or ilike(c.email, ^pattern) or
-        ilike(c.tax_number, ^pattern)
+        ilike(c.tax_number, ^pattern) or ilike(c.phone, ^pattern)
     )
   end
 

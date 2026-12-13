@@ -270,6 +270,16 @@ defmodule QuantumBilling.ClientsTest do
     end
   end
 
+  describe "page/1" do
+    test "searches by saved phone number and excludes other clients" do
+      {:ok, match} = Clients.create_client(attrs(%{"phone" => "9876543210"}))
+      {:ok, _} = Clients.create_client(attrs(%{"name" => "Other", "phone" => "9123456789"}))
+
+      assert %{rows: [client]} = Clients.page(search: "9876543210")
+      assert client.id == match.id
+    end
+  end
+
   describe "picker_options/2" do
     test "offers at most a screenful, whatever the directory holds" do
       for index <- 1..(Clients.picker_limit() + 20) do
