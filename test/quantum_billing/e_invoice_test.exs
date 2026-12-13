@@ -241,6 +241,37 @@ defmodule QuantumBilling.EInvoiceTest do
       end
     end
 
+    test "to_json/1 emits export SupTyp, foreign BuyerDetails, and ExpDetails for exports" do
+      expwp =
+        invoice(%{
+          "client_gstin" => nil,
+          "export_type" => "EXPORT_WITH_PAY",
+          "currency" => "USD",
+          "exchange_rate" => "82.50"
+        })
+
+      json_wp = EInvoice.to_json(expwp)
+      assert json_wp["TranDetails"]["SupTyp"] == "EXPWP"
+      assert json_wp["BuyerDetails"]["Gstin"] == "URP"
+      assert json_wp["BuyerDetails"]["Pos"] == "96"
+      assert json_wp["BuyerDetails"]["Stcd"] == "96"
+      assert json_wp["BuyerDetails"]["Pin"] == 999_999
+      assert json_wp["ExpDetails"] == %{"ForCur" => "USD", "RefClm" => "Y"}
+
+      expwop =
+        invoice(%{
+          "client_gstin" => nil,
+          "export_type" => "EXPORT_WITHOUT_PAY",
+          "currency" => "EUR",
+          "exchange_rate" => "90.00"
+        })
+
+      json_wop = EInvoice.to_json(expwop)
+      assert json_wop["TranDetails"]["SupTyp"] == "EXPWOP"
+      assert json_wop["BuyerDetails"]["Gstin"] == "URP"
+      assert json_wop["ExpDetails"] == %{"ForCur" => "EUR", "RefClm" => "N"}
+    end
+
     test "the seller comes from the organisation, split into its parts" do
       tree = tree(invoice())
 
