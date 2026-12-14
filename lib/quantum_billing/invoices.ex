@@ -919,6 +919,130 @@ defmodule QuantumBilling.Invoices do
     end
   end
 
+  @doc """
+  Cancels a registered e-invoice with the IRP within the statutory 24-hour window.
+  Under Rule 48(4) of the CGST Rules, an IRN can be cancelled on the IRP within 24 hours of generation.
+  If the window has elapsed, cancellation is rejected and a credit note must be issued.
+  On success:
+  - Updates status to "Cancelled"
+  - Records `irn_cancelled_at`, `irn_cancellation_reason`, `irn_cancellation_remarks`
+  - Cancels pending payment link
+  - Logs audit event `:invoice_irn_cancelled`
+  - Broadcasts `:invoice_changed`
+  - Publishes `"invoice.irn_cancelled"` webhook
+  """
+  def cancel_e_invoice(%Invoice{} = invoice, reason_code, remarks, opts \\ [])
+      when is_binary(reason_code) and is_binary(remarks) do
+    trimmed_remarks = String.trim(remarks)
+    reason_code_str = String.trim(reason_code)
+
+    cond do
+      reason_code_str not in Invoice.irn_cancellation_reason_codes() ->
+        {:error, :invalid_cancellation_reason}
+
+      trimmed_remarks == "" ->
+        {:error, :blank_cancellation_remarks}
+
+      String.length(trimmed_remarks) > 100 ->
+        {:error, :cancellation_remarks_too_long}
+
+      true ->
+        tx_result =
+          Repo.transaction(fn ->
+            case Repo.one(from(i in Invoice, where: i.id == ^invoice.id, lock: "FOR UPDATE")) do
+              nil ->
+                Repo.rollback(:not_found)
+
+              locked ->
+                with :ok <- check_irn_cancellable(locked),
+                     {:ok, irp_res} <-
+                       call_irp_cancel(locked, reason_code_str, trimmed_remarks, opts),
+                     {:ok, updated} <-
+                       persist_irn_cancellation(
+                         locked,
+                         reason_code_str,
+                         trimmed_remarks,
+                         irp_res.cancel_date
+                       ),
+                     {:ok, _job} <- queue_payment_link_cancel(updated) do
+                  {updated, irp_res.cancel_date}
+                else
+                  {:error, reason} -> Repo.rollback(reason)
+                end
+            end
+          end)
+
+        case tx_result do
+          {:ok, {cancelled, cancel_date}} ->
+            user_id = Keyword.get(opts, :user_id)
+
+            QuantumBilling.Audit.log_event(
+              :invoice_irn_cancelled,
+              "Invoice",
+              cancelled.id,
+              Keyword.put(opts, :details, %{
+                "irn" => cancelled.irn,
+                "reason_code" => reason_code_str,
+                "remarks" => trimmed_remarks,
+                "cancel_date" => cancel_date,
+                "number" => cancelled.invoice_number,
+                "user_id" => user_id
+              })
+            )
+
+            broadcast_change(cancelled, :invoice_changed)
+            Webhooks.publish("invoice.irn_cancelled", cancelled.id)
+            Webhooks.publish("invoice.cancelled", cancelled.id)
+            {:ok, cancelled}
+
+          {:error, reason} ->
+            {:error, reason}
+        end
+    end
+  end
+
+  defp check_irn_cancellable(%Invoice{} = invoice) do
+    cond do
+      invoice.status == "Cancelled" -> {:error, :already_cancelled}
+      invoice.status == "Paid" -> {:error, :paid}
+      invoice.status == "Credited" -> {:error, :credited}
+      invoice.status == "Pending E-Invoice" -> {:error, :pending_einvoice}
+      not is_binary(invoice.irn) or invoice.irn == "" -> {:error, :no_irn}
+      has_active_credit_notes?(invoice.id) -> {:error, :has_notes}
+      QuantumBilling.EWayBills.live_bill_for_invoice(invoice.id) -> {:error, :live_e_way_bill}
+      not Invoice.within_24_hour_irn_window?(invoice) -> {:error, :statutory_window_expired}
+      true -> :ok
+    end
+  end
+
+  defp call_irp_cancel(%Invoice{} = invoice, reason_code, remarks, opts) do
+    mode = invoice.irn_mode || if(Invoice.demo_irn?(invoice), do: "demo", else: "live")
+
+    client_opts =
+      opts
+      |> Keyword.put(:mode, mode)
+      |> Keyword.put_new(:gstin, invoice.company_gstin)
+
+    QuantumBilling.EInvoice.IRPClient.cancel_irn(invoice.irn, reason_code, remarks, client_opts)
+  end
+
+  defp persist_irn_cancellation(%Invoice{} = locked_invoice, reason_code, remarks, cancel_date) do
+    Ecto.Changeset.change(locked_invoice, %{
+      status: "Cancelled",
+      irn_cancelled_at: cancel_date || DateTime.utc_now() |> DateTime.truncate(:second),
+      irn_cancellation_reason: reason_code,
+      irn_cancellation_remarks: remarks
+    })
+    |> Repo.update()
+  end
+
+  defp has_active_credit_notes?(invoice_id) do
+    from(n in CreditNote,
+      where: n.invoice_id == ^invoice_id and n.status != "Cancelled"
+    )
+    |> Repo.exists?()
+  end
+
   # Locked and re-read, as Payments.reconcile_payment/3 does, so a payment that
   # lands at the same moment cannot be overwritten by the cancel, or the reverse.
   defp mark_cancelled(%Invoice{id: id}) do
