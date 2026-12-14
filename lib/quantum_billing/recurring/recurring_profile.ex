@@ -10,6 +10,7 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
   import Ecto.Changeset
   import Ecto.Query, only: [from: 2]
 
+  alias QuantumBilling.Compliance
   alias QuantumBilling.CustomFields
 
   @frequencies ["Monthly", "Quarterly", "Annually"]
@@ -103,47 +104,47 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
   end
 
   @doc """
-  Records an execution failure on the profile. Counts at most one failure per
-  calendar `today` so job retries on the same day do not prematurely trip the
-  circuit breaker. Transitions to "Paused" once consecutive failures reach
-  `max_failures`.
+  Records a billing failure on the profile. Retries on the same business-local
+  day count once, so one bad day cannot pause the profile on its own. The
+  profile pauses once consecutive failures reach `max_failures`.
   """
   def record_failure_changeset(
         profile,
         reason,
-        today \\ QuantumBilling.Compliance.local_date(),
+        today \\ Compliance.local_date(),
         max_failures \\ @max_circuit_failures
       ) do
-    already_failed_today? =
-      not is_nil(profile.last_failed_at) and
-        Date.compare(DateTime.to_date(DateTime.add(profile.last_failed_at, 19_800, :second)), today) ==
-          :eq
-
     failures =
-      if already_failed_today? do
-        max(profile.consecutive_failures || 0, 1)
-      else
-        (profile.consecutive_failures || 0) + 1
-      end
-
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
-    reason_text = truncate_reason(reason)
+      if failed_on?(profile, today),
+        do: max(profile.consecutive_failures || 0, 1),
+        else: (profile.consecutive_failures || 0) + 1
 
     changes = %{
       consecutive_failures: failures,
-      last_failed_at: now,
-      last_failure_reason: reason_text
+      last_failed_at: DateTime.truncate(Compliance.now(), :second),
+      last_failure_reason: describe(reason)
     }
 
-    changes =
-      if failures >= max_failures do
-        Map.put(changes, :status, "Paused")
-      else
-        changes
-      end
+    changes = if failures >= max_failures, do: Map.put(changes, :status, "Paused"), else: changes
 
     change(profile, changes)
   end
+
+  @doc "Whether the profile's last billing failure fell on `today`, in the business's time zone."
+  def failed_on?(%__MODULE__{last_failed_at: %DateTime{} = failed_at}, %Date{} = today),
+    do: Compliance.local_date(failed_at) == today
+
+  def failed_on?(_profile, _today), do: false
+
+  @doc """
+  Whether the circuit breaker paused the profile, rather than its owner. Such a
+  profile still owes the cycle that failed.
+  """
+  def auto_paused?(%__MODULE__{status: "Paused", consecutive_failures: failures})
+      when is_integer(failures),
+      do: failures >= @max_circuit_failures
+
+  def auto_paused?(_profile), do: false
 
   @doc """
   Resets failure tracking on successful billing.
@@ -152,8 +153,8 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     change(profile, consecutive_failures: 0, last_failure_reason: nil, last_failed_at: nil)
   end
 
-  defp truncate_reason(reason) when is_binary(reason), do: reason
-  defp truncate_reason(reason), do: inspect(reason)
+  defp describe(reason) when is_binary(reason), do: reason
+  defp describe(reason), do: inspect(reason)
 
   @doc "Narrows `query` to profiles that are not in the Bin."
   def kept(query \\ __MODULE__) do

@@ -187,6 +187,21 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
     refute Date.before?(resumed.next_run_date, QuantumBilling.Compliance.local_date())
   end
 
+  test "reactivating a circuit-broken profile keeps the cycle that failed", %{conn: conn} do
+    profile =
+      profile(client(), %{"next_run_date" => "2026-01-15", "auto_send_email" => false})
+      |> Ecto.Changeset.change(status: "Paused", consecutive_failures: 3)
+      |> QuantumBilling.Repo.update!()
+
+    {:ok, view, _html} = live(conn, ~p"/recurring")
+
+    html = render_click(view, "toggle_status", %{"id" => to_string(profile.id)})
+    assert html =~ "was never billed"
+
+    assert %{status: "Active", next_run_date: ~D[2026-01-15], consecutive_failures: 0} =
+             Recurring.get_profile!(profile.id)
+  end
+
   test "deleting a profile moves it to the Bin", %{conn: conn} do
     client = client()
     profile = profile(client, %{"title" => "Doomed retainer"})
@@ -327,7 +342,10 @@ defmodule QuantumBillingWeb.RecurringLiveTest do
           "title" => "Broken Retainer",
           "status" => "Paused"
         })
-        |> Ecto.Changeset.change(consecutive_failures: 3, last_failure_reason: "description can't be blank")
+        |> Ecto.Changeset.change(
+          consecutive_failures: 3,
+          last_failure_reason: "description can't be blank"
+        )
         |> QuantumBilling.Repo.update!()
 
       {:ok, view, html} = live(conn, ~p"/recurring")

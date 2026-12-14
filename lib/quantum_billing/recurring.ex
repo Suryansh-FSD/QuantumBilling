@@ -120,7 +120,8 @@ defmodule QuantumBilling.Recurring do
   Reactivating a paused profile skips the cycles that fell due while it was
   paused: an overdue next run date moves to the first billing date on or
   after `today`, keeping the billing day. A save that also sets the date
-  keeps the date it sets.
+  keeps the date it sets. A profile the circuit breaker paused keeps its date,
+  so the next run bills the cycle that failed and any due since.
   """
   def update_profile(%RecurringProfile{} = profile, attrs, today \\ Compliance.local_date()) do
     changeset = RecurringProfile.changeset(profile, attrs)
@@ -148,8 +149,11 @@ defmodule QuantumBilling.Recurring do
     end)
   end
 
-  defp skip_paused_cycles(%Ecto.Changeset{data: %{status: "Paused"}} = changeset, today) do
-    with "Active" <- Ecto.Changeset.get_change(changeset, :status),
+  # A profile the circuit breaker paused keeps its date: the cycle that failed
+  # is still owed, so the next run bills it.
+  defp skip_paused_cycles(%Ecto.Changeset{data: %{status: "Paused"} = paused} = changeset, today) do
+    with false <- RecurringProfile.auto_paused?(paused),
+         "Active" <- Ecto.Changeset.get_change(changeset, :status),
          nil <- Ecto.Changeset.get_change(changeset, :next_run_date),
          %Date{} = date <- Ecto.Changeset.get_field(changeset, :next_run_date),
          true <- Date.before?(date, today) do
@@ -329,19 +333,14 @@ defmodule QuantumBilling.Recurring do
     current_profile = Repo.get(RecurringProfile, profile.id) || profile
     reason_str = describe_failure_reason(reason)
 
-    already_failed_today? =
-      not is_nil(current_profile.last_failed_at) and
-        Date.compare(
-          DateTime.to_date(DateTime.add(current_profile.last_failed_at, 19_800, :second)),
-          today
-        ) == :eq
+    already_failed_today? = RecurringProfile.failed_on?(current_profile, today)
 
     case current_profile
          |> RecurringProfile.record_failure_changeset(reason_str, today)
          |> Repo.update() do
       {:ok, updated} ->
         failures = updated.consecutive_failures
-        circuit_broken? = updated.status == "Paused" and failures >= 3
+        circuit_broken? = RecurringProfile.auto_paused?(updated)
 
         cond do
           already_failed_today? ->
@@ -419,7 +418,9 @@ defmodule QuantumBilling.Recurring do
   defp flatten_errors(errors, prefix \\ nil)
 
   defp flatten_errors(errors, prefix) when is_map(errors) do
-    Enum.flat_map(errors, fn {field, value} -> flatten_errors(value, error_label(prefix, field)) end)
+    Enum.flat_map(errors, fn {field, value} ->
+      flatten_errors(value, error_label(prefix, field))
+    end)
   end
 
   defp flatten_errors([%{} | _] = lines, prefix) do

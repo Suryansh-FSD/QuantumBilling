@@ -409,7 +409,10 @@ defmodule QuantumBilling.RecurringBillingTest do
       reloaded = Recurring.get_profile!(profile.id)
       assert reloaded.consecutive_failures == 1
       assert %DateTime{} = reloaded.last_failed_at
-      assert reloaded.last_failure_reason =~ "description" or reloaded.last_failure_reason =~ "blank"
+
+      assert reloaded.last_failure_reason =~ "description" or
+               reloaded.last_failure_reason =~ "blank"
+
       assert reloaded.status == "Active"
     end
 
@@ -485,7 +488,8 @@ defmodule QuantumBilling.RecurringBillingTest do
         assert {:error, _} = Recurring.process_profile(profile, Date.add(day1, offset))
       end
 
-      assert {:ok, resumed} = Recurring.update_profile(Recurring.get_profile!(profile.id), %{status: "Active"})
+      assert {:ok, resumed} =
+               Recurring.update_profile(Recurring.get_profile!(profile.id), %{status: "Active"})
 
       for offset <- 3..5 do
         assert {:error, _} = Recurring.process_profile(resumed, Date.add(day1, offset))
@@ -528,6 +532,65 @@ defmodule QuantumBilling.RecurringBillingTest do
       assert updated.status == "Active"
       assert updated.consecutive_failures == 0
       assert updated.last_failure_reason == nil
+    end
+
+    test "reactivating a profile the circuit breaker paused bills the cycle that failed" do
+      invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+
+      fixed_items =
+        Jason.encode!([%{"description" => "Retainer", "quantity" => 1, "rate" => 100}])
+
+      profile =
+        profile_fixture(client_fixture(), %{
+          items_json: invalid_items,
+          next_run_date: ~D[2026-12-01]
+        })
+
+      for day <- [~D[2026-12-01], ~D[2026-12-02], ~D[2026-12-03]] do
+        assert {:error, _} = Recurring.process_profile(Recurring.get_profile!(profile.id), day)
+      end
+
+      paused = Recurring.get_profile!(profile.id)
+      assert RecurringProfile.auto_paused?(paused)
+
+      {:ok, fixed} = Recurring.update_profile(paused, %{items_json: fixed_items}, ~D[2026-12-05])
+
+      assert {:ok, %{status: "Active", consecutive_failures: 0, next_run_date: ~D[2026-12-01]}} =
+               Recurring.update_profile(fixed, %{status: "Active"}, ~D[2026-12-05])
+
+      assert [{:ok, _}] = Recurring.process_due_profiles(~D[2026-12-05])
+      assert [%{invoice_date: ~D[2026-12-01]}] = Invoices.list_invoices()
+      assert Recurring.get_profile!(profile.id).next_run_date == ~D[2027-01-01]
+    end
+
+    test "Change date before reactivating a circuit-broken profile keeps the new date" do
+      profile =
+        profile_fixture(client_fixture(), %{status: "Paused", next_run_date: ~D[2026-12-01]})
+        |> Ecto.Changeset.change(consecutive_failures: 3, last_failure_reason: "Error")
+        |> Repo.update!()
+
+      {:ok, moved} = Recurring.reschedule(profile, ~D[2027-01-01])
+
+      assert {:ok, %{status: "Active", next_run_date: ~D[2027-01-01]}} =
+               Recurring.update_profile(moved, %{status: "Active"}, ~D[2026-12-05])
+
+      assert Recurring.process_due_profiles(~D[2026-12-05]) == []
+    end
+
+    test "a failure counts toward the day it happened where the business is" do
+      {:ok, _org} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"company_name" => "Dune Trading", "timezone" => "Asia/Dubai"},
+          :general
+        )
+
+      # 19:30 UTC on 1 December is 23:30 in Dubai, but already 2 December in India.
+      profile = %RecurringProfile{last_failed_at: ~U[2026-12-01 19:30:00Z]}
+
+      assert RecurringProfile.failed_on?(profile, ~D[2026-12-01])
+      refute RecurringProfile.failed_on?(profile, ~D[2026-12-02])
+      refute RecurringProfile.failed_on?(%RecurringProfile{}, ~D[2026-12-01])
     end
   end
 

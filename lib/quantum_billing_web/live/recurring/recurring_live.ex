@@ -8,6 +8,7 @@ defmodule QuantumBillingWeb.RecurringLive do
   alias QuantumBilling.Compliance
   alias QuantumBilling.CustomFields
   alias QuantumBilling.Recurring
+  alias QuantumBilling.Recurring.RecurringProfile
 
   @per_page 10
 
@@ -27,10 +28,19 @@ defmodule QuantumBillingWeb.RecurringLive do
      |> load_profiles()}
   end
 
-  defp status_message(%{next_run_date: before}, %{status: "Active", next_run_date: next})
-       when before != next do
-    "Profile reactivated. Billing resumes on #{Calendar.strftime(next, "%d %b %Y")}; " <>
-      "the cycles missed while it was paused were skipped."
+  defp status_message(profile, %{status: "Active", next_run_date: next}) do
+    cond do
+      RecurringProfile.auto_paused?(profile) and not Date.after?(next, Compliance.local_date()) ->
+        "Profile reactivated. The cycle due on #{Calendar.strftime(next, "%d %b %Y")} " <>
+          "was never billed; the next run, or Run Pending Now, bills it."
+
+      profile.next_run_date != next ->
+        "Profile reactivated. Billing resumes on #{Calendar.strftime(next, "%d %b %Y")}; " <>
+          "the cycles missed while it was paused were skipped."
+
+      true ->
+        "Profile status updated to Active."
+    end
   end
 
   defp status_message(_profile, %{status: status}), do: "Profile status updated to #{status}."
@@ -163,6 +173,7 @@ defmodule QuantumBillingWeb.RecurringLive do
 
   def handle_event("run_now", _params, socket) do
     results = Recurring.process_due_profiles()
+
     {succeeded, failed, skipped} =
       Enum.reduce(results, {0, 0, 0}, fn
         {:ok, _}, {s, f, sk} -> {s + 1, f, sk}
@@ -325,14 +336,15 @@ defmodule QuantumBillingWeb.RecurringLive do
                 </td>
                 <td>
                   <%= cond do %>
-                    <% p.status == "Paused" and (p.consecutive_failures || 0) >= 3 -> %>
+                    <% RecurringProfile.auto_paused?(p) -> %>
                       <div class="flex flex-col gap-0.5">
                         <span
                           id={"recurring-status-#{p.id}"}
                           class="badge badge-error text-xs gap-1 font-semibold"
                           title={"Auto-paused after #{p.consecutive_failures} failures: #{p.last_failure_reason}"}
                         >
-                          <.icon name="hero-exclamation-triangle" class="size-3" /> Paused (Circuit Breaker)
+                          <.icon name="hero-exclamation-triangle" class="size-3" />
+                          Paused (Circuit Breaker)
                         </span>
                         <span
                           :if={p.last_failure_reason}
@@ -349,7 +361,8 @@ defmodule QuantumBillingWeb.RecurringLive do
                           class="badge badge-warning text-xs gap-1"
                           title={"Failed #{p.consecutive_failures} time(s): #{p.last_failure_reason}"}
                         >
-                          <.icon name="hero-exclamation-circle" class="size-3" /> Active ({p.consecutive_failures} fail)
+                          <.icon name="hero-exclamation-circle" class="size-3" />
+                          Active ({p.consecutive_failures} fail)
                         </span>
                         <span
                           :if={p.last_failure_reason}
