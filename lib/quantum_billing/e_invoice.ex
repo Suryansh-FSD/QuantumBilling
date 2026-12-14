@@ -42,12 +42,37 @@ defmodule QuantumBilling.EInvoice do
   """
   def to_json(%Invoice{} = invoice) do
     organization = Settings.get_organization()
+    sup_typ = supply_type(invoice)
+    export? = sup_typ in ["EXPWP", "EXPWOP"]
 
-    %{
+    buyer_details =
+      if export? do
+        %{
+          "Gstin" => "URP",
+          "LglName" => invoice.client_name,
+          "Pos" => "96",
+          "Addr1" => invoice.client_billing_address,
+          "Loc" => invoice.client_city,
+          "Pin" => 999_999,
+          "Stcd" => "96"
+        }
+      else
+        %{
+          "Gstin" => invoice.client_gstin,
+          "LglName" => invoice.client_name,
+          "Pos" => GST.state_code(invoice.place_of_supply),
+          "Addr1" => invoice.client_billing_address,
+          "Loc" => invoice.client_city,
+          "Pin" => invoice.client_pincode,
+          "Stcd" => GST.state_code(invoice.client_state || invoice.place_of_supply)
+        }
+      end
+
+    payload = %{
       "Version" => "1.1",
       "TranDetails" => %{
         "TaxSch" => "GST",
-        "SupTyp" => if(invoice.client_gstin, do: "B2B", else: "B2C"),
+        "SupTyp" => sup_typ,
         "RegRev" => if(Invoice.gst_reverse_charge?(invoice), do: "Y", else: "N")
       },
       "DocDetails" => %{
@@ -63,15 +88,7 @@ defmodule QuantumBilling.EInvoice do
         "Pin" => organization.pincode,
         "Stcd" => GST.state_code(organization.state)
       },
-      "BuyerDetails" => %{
-        "Gstin" => invoice.client_gstin,
-        "LglName" => invoice.client_name,
-        "Pos" => GST.state_code(invoice.place_of_supply),
-        "Addr1" => invoice.client_billing_address,
-        "Loc" => invoice.client_city,
-        "Pin" => invoice.client_pincode,
-        "Stcd" => GST.state_code(invoice.client_state || invoice.place_of_supply)
-      },
+      "BuyerDetails" => buyer_details,
       "ItemList" =>
         Enum.map(invoice.items || [], fn item ->
           %{
@@ -98,6 +115,23 @@ defmodule QuantumBilling.EInvoice do
         "TotInvVal" => rupees(invoice.grand_total)
       }
     }
+
+    if export? do
+      Map.put(payload, "ExpDetails", %{
+        "ForCur" => invoice.currency || "INR",
+        "RefClm" => if(sup_typ == "EXPWP", do: "Y", else: "N")
+      })
+    else
+      payload
+    end
+  end
+
+  defp supply_type(%Invoice{export_type: "EXPORT_WITH_PAY"}), do: "EXPWP"
+  defp supply_type(%Invoice{export_type: "EXPORT_WITHOUT_PAY"}), do: "EXPWOP"
+  defp supply_type(%Invoice{invoice_type: "Export Invoice"}), do: "EXPWOP"
+
+  defp supply_type(%Invoice{client_gstin: gstin}) do
+    if present?(gstin), do: "B2B", else: "B2C"
   end
 
   @doc """
