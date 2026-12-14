@@ -26,69 +26,43 @@ defmodule QuantumBilling.EInvoice.IRPClient do
   end
 
   @doc """
-  Cancels an IRN on the IRP API or sandbox emulator.
-  Reason code must be statutory code "1" (Duplicate), "2" (Data Entry Mistake), "3" (Order Cancelled), or "4" (Others).
+  Cancels the invoice's IRN (Rule 48(4) of the CGST Rules allows it within
+  24 hours of the acknowledgement; `Invoices.cancel_e_invoice/4` checks that).
+
+  The invoice decides the mode, not the server: a demo IRN is cancelled
+  locally, a live one only on the IRP, under the GSTIN saved on the invoice.
+  A live IRN is never cancelled locally, so it cannot stay active on the
+  portal while the app shows it cancelled.
+
+  `reason_code` is the IRP's: "1" Duplicate, "2" Data entry mistake,
+  "3" Order cancelled, "4" Others.
   """
-  def cancel_irn(irn, reason_code, remarks, opts \\ []) when is_binary(irn) do
-    mode = Keyword.get(opts, :mode, "live")
-    force_sandbox = Keyword.get(opts, :force_sandbox, false)
-
+  def cancel_irn(%Invoice{irn: irn} = invoice, reason_code, remarks) when is_binary(irn) do
     cond do
-      mode == "demo" or force_sandbox ->
-        simulate_irp_cancellation(irn, reason_code, remarks)
-
-      not live?() ->
-        {:error, :live_cancellation_unavailable}
-
-      true ->
-        do_live_cancel_irn(irn, reason_code, remarks, opts)
+      invoice.irn_mode == "demo" -> {:ok, %{irn: irn, cancel_date: now()}}
+      not live?() -> {:error, :live_cancellation_unavailable}
+      true -> do_live_cancel_irn(invoice, reason_code, remarks)
     end
   end
 
-  defp simulate_irp_cancellation(irn, _reason_code, _remarks) do
-    now = DateTime.utc_now() |> DateTime.truncate(:second)
-    {:ok, %{irn: irn, cancel_date: now}}
-  end
+  defp do_live_cancel_irn(%Invoice{} = invoice, reason_code, remarks) do
+    with {:ok, gstin} <- EInvoice.registration_gstin(invoice, Settings.get_organization()) do
+      payload = %{"Irn" => invoice.irn, "CnlRsn" => reason_code, "CnlRem" => remarks}
 
-  defp do_live_cancel_irn(irn, reason_code, remarks, opts) do
-    endpoint = System.get_env("IRP_API_URL", @default_endpoint)
-    client_id = System.get_env("IRP_CLIENT_ID")
-    client_secret = System.get_env("IRP_CLIENT_SECRET")
-    user_gstin = Keyword.get(opts, :gstin) || System.get_env("IRP_GSTIN", "27AABCU9603R1ZM")
+      case Req.post(irp_req(gstin), url: "/einv/api/invoice/cancel", json: payload) do
+        {:ok, %{status: 200, body: %{"status" => "1", "data" => data}}} ->
+          {:ok,
+           %{irn: data["Irn"] || invoice.irn, cancel_date: parse_ack_date(data["CancelDate"])}}
 
-    json_payload = %{
-      "Irn" => irn,
-      "CnlRsn" => to_string(reason_code),
-      "CnlRem" => remarks || "Cancelled"
-    }
+        {:ok, %{status: 200, body: %{"error" => errors}}} ->
+          {:error, format_errors(errors)}
 
-    req =
-      Req.new(
-        base_url: endpoint,
-        headers: [
-          {"content-type", "application/json"},
-          {"client-id", client_id},
-          {"client-secret", client_secret},
-          {"gstin", user_gstin}
-        ]
-      )
+        {:ok, %{status: status, body: body}} ->
+          {:error, "IRP API returned HTTP #{status}: #{inspect(body)}"}
 
-    case Req.post(req, url: "/einv/api/invoice/cancel", json: json_payload) do
-      {:ok, %{status: 200, body: %{"status" => "1", "data" => data}}} ->
-        {:ok,
-         %{
-           irn: data["Irn"] || irn,
-           cancel_date: parse_ack_date(data["CancelDate"])
-         }}
-
-      {:ok, %{status: 200, body: %{"error" => errors}}} ->
-        {:error, format_errors(errors)}
-
-      {:ok, %{status: status, body: body}} ->
-        {:error, "IRP API returned HTTP #{status}: #{inspect(body)}"}
-
-      {:error, exception} ->
-        {:error, "HTTP connection error: #{Exception.message(exception)}"}
+        {:error, exception} ->
+          {:error, "HTTP connection error: #{Exception.message(exception)}"}
+      end
     end
   end
 
@@ -101,20 +75,10 @@ defmodule QuantumBilling.EInvoice.IRPClient do
   end
 
   defp post_irn(%Invoice{} = invoice, gstin) do
-    req =
-      Req.new(
-        [
-          base_url: System.get_env("IRP_API_URL", @default_endpoint),
-          headers: [
-            {"content-type", "application/json"},
-            {"client-id", System.get_env("IRP_CLIENT_ID")},
-            {"client-secret", System.get_env("IRP_CLIENT_SECRET")},
-            {"gstin", gstin}
-          ]
-        ] ++ Application.get_env(:quantum_billing, :irp_req_options, [])
-      )
-
-    case Req.post(req, url: "/einv/api/invoice/generate", json: EInvoice.to_json(invoice)) do
+    case Req.post(irp_req(gstin),
+           url: "/einv/api/invoice/generate",
+           json: EInvoice.to_json(invoice)
+         ) do
       {:ok, %{status: 200, body: %{"status" => "1", "data" => data}}} ->
         {:ok,
          %{
@@ -188,27 +152,42 @@ defmodule QuantumBilling.EInvoice.IRPClient do
     not (force_sandbox or is_nil(client_id) or is_nil(client_secret))
   end
 
-  defp parse_ack_date(nil), do: DateTime.utc_now() |> DateTime.truncate(:second)
+  defp irp_req(gstin) do
+    Req.new(
+      [
+        base_url: System.get_env("IRP_API_URL", @default_endpoint),
+        headers: [
+          {"content-type", "application/json"},
+          {"client-id", System.get_env("IRP_CLIENT_ID")},
+          {"client-secret", System.get_env("IRP_CLIENT_SECRET")},
+          {"gstin", gstin}
+        ]
+      ] ++ Application.get_env(:quantum_billing, :irp_req_options, [])
+    )
+  end
 
+  defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
+
+  defp parse_ack_date(nil), do: now()
+
+  # NIC sends `AckDt` and `CancelDate` as "2026-12-14 10:00:00", without an
+  # offset, in India time whatever the business's own time zone.
   defp parse_ack_date(date_str) when is_binary(date_str) do
-    cleaned = String.trim(date_str) |> String.replace(" ", "T")
+    cleaned = date_str |> String.trim() |> String.replace(" ", "T")
 
     case DateTime.from_iso8601(cleaned) do
       {:ok, dt, _offset} ->
-        DateTime.shift_zone!(dt, "Etc/UTC")
+        DateTime.truncate(dt, :second)
 
       _ ->
         case NaiveDateTime.from_iso8601(cleaned) do
-          {:ok, ndt} ->
-            ndt
-            |> DateTime.from_naive!("Etc/UTC")
-            |> DateTime.add(-19800, :second)
-
-          _ ->
-            DateTime.utc_now() |> DateTime.truncate(:second)
+          {:ok, ndt} -> ndt |> DateTime.from_naive!("Asia/Kolkata") |> utc_second()
+          _ -> now()
         end
     end
   end
+
+  defp utc_second(dt), do: dt |> DateTime.shift_zone!("Etc/UTC") |> DateTime.truncate(:second)
 
   defp format_errors(errors) when is_list(errors) do
     Enum.map_join(errors, ", ", fn

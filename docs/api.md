@@ -378,7 +378,8 @@ cancelling here would not be the whole story:
 
 - `paid` — raise a credit note instead;
 - `credited` — its credit notes already reverse it;
-- `irn_registered` — a live IRN must be cancelled on the IRP first;
+- `irn_registered` — a live IRN must be cancelled on the IRP first, which
+  the invoice page does within 24 hours of registration;
 - `live_e_way_bill` — cancel the e-way bill first;
 - `already_cancelled`.
 

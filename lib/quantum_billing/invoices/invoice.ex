@@ -359,9 +359,17 @@ defmodule QuantumBilling.Invoices.Invoice do
 
   @irn_cancellation_reason_codes Enum.map(@irn_cancellation_reasons, &elem(&1, 0))
 
+  @doc "The IRP's cancellation reasons, as `{code, label}`, in the IRP's order."
   def irn_cancellation_reasons, do: @irn_cancellation_reasons
   def irn_cancellation_reason_codes, do: @irn_cancellation_reason_codes
-  def valid_irn_cancellation_reason?(code), do: code in @irn_cancellation_reason_codes
+
+  @doc "The label of an IRP cancellation reason code, or the code itself if unknown."
+  def irn_cancellation_label(code) do
+    case List.keyfind(@irn_cancellation_reasons, code, 0) do
+      {_code, label} -> label
+      nil -> code
+    end
+  end
 
   @doc """
   Records the IRP's answer on the invoice. `irn_mode` comes from the IRP client, never a form.

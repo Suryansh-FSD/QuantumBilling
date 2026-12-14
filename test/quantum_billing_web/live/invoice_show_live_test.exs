@@ -485,12 +485,16 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
       # Submit cancellation
       view
       |> form("#cancel-irn-form", %{
-        "reason_code" => "1",
-        "remarks" => "Duplicate entry created accidentally"
+        "cancel_irn" => %{
+          "reason_code" => "1",
+          "remarks" => "Duplicate entry created accidentally"
+        }
       })
       |> render_submit()
 
       # Panel now shows cancelled state and hides QR
+      refute has_element?(view, "#cancel-irn-modal")
+      refute has_element?(view, "#drawer-cancel-irn")
       assert has_element?(view, "#irn-cancelled-panel")
       refute has_element?(view, "#demo-irn-panel")
       refute has_element?(view, "#demo-qr-panel")
@@ -499,32 +503,71 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
       assert rendered =~ "Duplicate entry created accidentally"
     end
 
-    test "refuses cancellation when 24-hour window has expired and prompts for Credit Note", %{conn: conn} do
+    test "offers no cancel once the 24-hour window has passed", %{conn: conn} do
       now = DateTime.utc_now() |> DateTime.truncate(:second)
-      # Registered 26 hours ago
       invoice = create_invoice() |> with_irn("demo", DateTime.add(now, -26 * 3600, :second))
 
       {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}")
 
+      assert has_element?(view, "#demo-irn-panel")
+      refute has_element?(view, "#drawer-cancel-irn")
+    end
+
+    test "keeps the form open, with what was typed, when remarks are missing", %{conn: conn} do
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      invoice = create_invoice() |> with_irn("demo", DateTime.add(now, -3600, :second))
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}")
       view |> element("#drawer-cancel-irn") |> render_click()
 
-      # Trigger cancellation submission
+      view
+      |> form("#cancel-irn-form", %{"cancel_irn" => %{"reason_code" => "3", "remarks" => "  "}})
+      |> render_submit()
+
+      assert has_element?(view, "#cancel-irn-modal")
+      assert has_element?(view, "#cancel-irn-form option[value='3'][selected]")
+      refute has_element?(view, "#irn-cancelled-panel")
+    end
+
+    test "explains why a live IRN can't be cancelled without IRP access", %{conn: conn} do
+      saved = System.get_env("IRP_SANDBOX")
+
+      on_exit(fn ->
+        if saved, do: System.put_env("IRP_SANDBOX", saved), else: System.delete_env("IRP_SANDBOX")
+      end)
+
+      System.put_env("IRP_SANDBOX", "true")
+
+      now = DateTime.utc_now() |> DateTime.truncate(:second)
+      invoice = create_invoice() |> with_irn("live", DateTime.add(now, -3600, :second))
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/#{invoice.id}")
+      view |> element("#drawer-cancel-irn") |> render_click()
+
       html =
         view
         |> form("#cancel-irn-form", %{
-          "reason_code" => "2",
-          "remarks" => "Order cancelled"
+          "cancel_irn" => %{"reason_code" => "1", "remarks" => "Duplicate"}
         })
         |> render_submit()
 
-      assert html =~ "Statutory 24-hour cancellation window has expired"
-      assert html =~ "Credit Note"
+      assert html =~ "live IRP access isn&#39;t set up"
+      refute has_element?(view, "#cancel-irn-modal")
       refute has_element?(view, "#irn-cancelled-panel")
+      assert QuantumBilling.Invoices.get_invoice!(invoice.id).status == "E-Invoice Generated"
     end
 
     test "refuses cancellation when invoice has active credit or debit notes" do
       now = DateTime.utc_now() |> DateTime.truncate(:second)
-      invoice = create_invoice() |> with_irn("demo", DateTime.add(now, -3600, :second))
+      # A note is raised against a client, so the invoice needs one.
+      client =
+        QuantumBilling.Repo.insert!(%QuantumBilling.Clients.Client{name: "V2V Technologies"})
+
+      invoice =
+        create_invoice()
+        |> Ecto.Changeset.change(client_id: client.id)
+        |> QuantumBilling.Repo.update!()
+        |> with_irn("demo", DateTime.add(now, -3600, :second))
 
       assert {:ok, _note} =
                QuantumBilling.CreditNotes.create_credit_note_for_invoice(invoice, %{

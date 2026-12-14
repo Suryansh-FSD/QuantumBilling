@@ -1,6 +1,7 @@
 defmodule QuantumBilling.EInvoiceCancellationTest do
   use QuantumBilling.DataCase, async: false
 
+  alias QuantumBilling.Audit
   alias QuantumBilling.EInvoice.IRPClient
   alias QuantumBilling.Invoices
   alias QuantumBilling.Invoices.Invoice
@@ -12,7 +13,7 @@ defmodule QuantumBilling.EInvoiceCancellationTest do
         %{
           "company_name" => "Acme Solutions Pvt Ltd",
           "gstin" => "27AABCU9603R1ZM",
-          "state" => "Maharashtra",
+          "state" => "Maharashtra (27)",
           "city" => "Mumbai",
           "pincode" => "400001",
           "address" => "123 Business Park, Andheri East, Mumbai"
@@ -20,7 +21,33 @@ defmodule QuantumBilling.EInvoiceCancellationTest do
         :general
       )
 
+    # live?/0 reads these; each test sets what it needs and gets the old values back.
+    saved = Map.new(~w(IRP_CLIENT_ID IRP_CLIENT_SECRET IRP_SANDBOX), &{&1, System.get_env(&1)})
+
+    on_exit(fn ->
+      Enum.each(saved, fn
+        {key, nil} -> System.delete_env(key)
+        {key, value} -> System.put_env(key, value)
+      end)
+    end)
+
+    System.put_env("IRP_SANDBOX", "true")
     :ok
+  end
+
+  defp register_irn(invoice, mode, ack_date \\ DateTime.utc_now()) do
+    {:ok, registered} =
+      invoice
+      |> Ecto.Changeset.change(%{
+        status: "E-Invoice Generated",
+        irn: "9876543210abcdef9876543210abcdef9876543210abcdef9876543210abcdef",
+        ack_number: "1234567890",
+        ack_date: DateTime.truncate(ack_date, :second),
+        irn_mode: mode
+      })
+      |> QuantumBilling.Repo.update()
+
+    registered
   end
 
   defp create_test_invoice(overrides \\ %{}) do
@@ -52,15 +79,6 @@ defmodule QuantumBilling.EInvoiceCancellationTest do
 
     {:ok, invoice} = Invoices.create_invoice(attrs)
     invoice
-  end
-
-  describe "IRPClient.cancel_irn/4" do
-    test "simulates cancellation in sandbox mode" do
-      irn = "d3b07384d113edec49eaa6238ad5ff0000000000000000000000000000000000"
-      assert {:ok, result} = IRPClient.cancel_irn(irn, "1", "Duplicate entry", force_sandbox: true)
-      assert result.irn == irn
-      assert %DateTime{} = result.cancel_date
-    end
   end
 
   describe "Invoice.within_24_hour_irn_window?/1" do
@@ -227,6 +245,63 @@ defmodule QuantumBilling.EInvoiceCancellationTest do
       # In test environment, live?() is false (sandbox mode)
       assert {:error, :live_cancellation_unavailable} =
                Invoices.cancel_e_invoice(registered, "1", "Duplicate entry")
+    end
+
+    test "cancels a live IRN on the IRP and records who did it" do
+      System.put_env("IRP_CLIENT_ID", "id")
+      System.put_env("IRP_CLIENT_SECRET", "secret")
+      System.put_env("IRP_SANDBOX", "false")
+
+      registered = create_test_invoice() |> register_irn("live")
+      test_pid = self()
+
+      Req.Test.stub(IRPClient, fn conn ->
+        send(test_pid, {:gstin_header, Plug.Conn.get_req_header(conn, "gstin")})
+
+        Req.Test.json(conn, %{
+          "status" => "1",
+          "data" => %{"Irn" => registered.irn, "CancelDate" => "2026-03-01 15:30:00"}
+        })
+      end)
+
+      user = QuantumBilling.AccountsFixtures.user_fixture()
+
+      assert {:ok, cancelled} =
+               Invoices.cancel_e_invoice(registered, "3", "Order cancelled", user_id: user.id)
+
+      assert_received {:gstin_header, ["27AABCU9603R1ZM"]}
+      assert cancelled.status == "Cancelled"
+      assert cancelled.irn_cancelled_at == ~U[2026-03-01 10:00:00Z]
+
+      assert %{user_id: user_id, details: %{"reason" => "Order Cancelled"}} =
+               QuantumBilling.Repo.get_by!(Audit.AuditLog,
+                 action: "invoice_irn_cancelled",
+                 resource_id: to_string(registered.id)
+               )
+
+      assert user_id == user.id
+    end
+
+    test "refuses a live IRN when the IRP rejects it, and leaves the invoice as it was" do
+      System.put_env("IRP_CLIENT_ID", "id")
+      System.put_env("IRP_CLIENT_SECRET", "secret")
+      System.put_env("IRP_SANDBOX", "false")
+
+      registered = create_test_invoice() |> register_irn("live")
+
+      Req.Test.stub(IRPClient, fn conn ->
+        Req.Test.json(conn, %{
+          "status" => "0",
+          "error" => [%{"ErrorCode" => "9999", "ErrorMessage" => "Invoice is not active"}]
+        })
+      end)
+
+      assert {:error, message} = Invoices.cancel_e_invoice(registered, "1", "Duplicate")
+      assert message =~ "Invoice is not active"
+
+      reloaded = Invoices.get_invoice!(registered.id)
+      assert reloaded.status == "E-Invoice Generated"
+      refute Invoice.irn_cancelled?(reloaded)
     end
   end
 end

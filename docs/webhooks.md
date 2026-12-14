@@ -33,6 +33,7 @@ was when the event was queued.
 | `invoice.cancelled` | `invoice` | An invoice is cancelled |
 | `invoice.e_invoice_generated` | `invoice` | An IRN is registered |
 | `invoice.e_invoice_failed` | `invoice` | E-invoice registration fails |
+| `invoice.irn_cancelled` | `invoice` | An IRN is cancelled on the IRP (or a demo IRN locally); `invoice.cancelled` follows |
 | `client.created` | `client` | A client is added |
 | `client.updated` | `client` | A client is edited |
 | `e_way_bill.generated` | `e_way_bill` | An e-way bill is generated |

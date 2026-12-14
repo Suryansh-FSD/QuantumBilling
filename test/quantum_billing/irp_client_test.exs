@@ -71,6 +71,9 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
     }
   end
 
+  defp live_irn_invoice(gstin),
+    do: %{live_invoice(gstin) | irn: String.duplicate("a", 64), irn_mode: "live"}
+
   defp refuse_requests do
     Req.Test.stub(IRPClient, fn _conn -> flunk("no request should reach the IRP") end)
   end
@@ -95,26 +98,21 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
     assert result.mode == "demo"
   end
 
-  test "cancel_irn/4 simulates realistic IRP cancellation response in sandbox mode" do
-    irn = "9876543210abcdef9876543210abcdef9876543210abcdef9876543210abcdef"
-    assert {:ok, result} = IRPClient.cancel_irn(irn, "2", "Data Entry Error", force_sandbox: true)
-    assert result.irn == irn
-    assert %DateTime{} = result.cancel_date
+  test "cancel_irn/3 cancels a demo IRN locally, without calling the IRP" do
+    refuse_requests()
+    irn = String.duplicate("d", 64)
+    invoice = %{live_invoice(nil) | irn: irn, irn_mode: "demo"}
+
+    assert {:ok, %{irn: ^irn, cancel_date: %DateTime{}}} =
+             IRPClient.cancel_irn(invoice, "2", "Data entry mistake")
   end
 
-  describe "live?/0" do
-    setup do
-      saved = Map.new(~w(IRP_CLIENT_ID IRP_CLIENT_SECRET IRP_SANDBOX), &{&1, System.get_env(&1)})
+  test "cancel_irn/3 refuses a live IRN while this server isn't connected to the IRP" do
+    refuse_requests()
+    invoice = %{live_invoice(@gstin) | irn: String.duplicate("l", 64), irn_mode: "live"}
 
-      on_exit(fn ->
-        Enum.each(saved, fn
-          {k, nil} -> System.delete_env(k)
-          {k, v} -> System.put_env(k, v)
-        end)
-      end)
-
-      :ok
-    end
+    assert {:error, :live_cancellation_unavailable} =
+             IRPClient.cancel_irn(invoice, "2", "Data entry mistake")
   end
 
   test "generate_irn/2 still simulates an invoice issued without a GSTIN" do
@@ -168,6 +166,57 @@ defmodule QuantumBilling.EInvoice.IRPClientTest do
                IRPClient.generate_irn(live_invoice(@gstin))
 
       assert_received {:gstin_header, [@gstin]}
+    end
+  end
+
+  describe "cancel_irn/3 in live mode" do
+    setup [:keep_irp_env, :go_live]
+
+    test "refuses an invoice issued without a GSTIN, and sends nothing" do
+      refuse_requests()
+
+      assert {:error, message} = IRPClient.cancel_irn(live_irn_invoice(nil), "1", "Duplicate")
+      assert message =~ "issued without your GSTIN"
+    end
+
+    test "sends the cancellation under the invoice's own GSTIN, reading NIC's India time" do
+      test_pid = self()
+
+      Req.Test.stub(IRPClient, fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+        send(
+          test_pid,
+          {:cancel, conn.request_path, Plug.Conn.get_req_header(conn, "gstin"), body}
+        )
+
+        Req.Test.json(conn, %{
+          "status" => "1",
+          "data" => %{"Irn" => String.duplicate("a", 64), "CancelDate" => "2026-03-01 10:00:00"}
+        })
+      end)
+
+      assert {:ok, %{cancel_date: cancel_date}} =
+               IRPClient.cancel_irn(live_irn_invoice(@gstin), "1", "Duplicate")
+
+      # NIC sends CancelDate without an offset, in India time.
+      assert cancel_date == ~U[2026-03-01 04:30:00Z]
+
+      assert_received {:cancel, "/einv/api/invoice/cancel", [@gstin], body}
+
+      assert %{"Irn" => _, "CnlRsn" => "1", "CnlRem" => "Duplicate"} = Jason.decode!(body)
+    end
+
+    test "returns the IRP's own error" do
+      Req.Test.stub(IRPClient, fn conn ->
+        Req.Test.json(conn, %{
+          "status" => "0",
+          "error" => [%{"ErrorCode" => "9999", "ErrorMessage" => "Invoice is not active"}]
+        })
+      end)
+
+      assert {:error, message} = IRPClient.cancel_irn(live_irn_invoice(@gstin), "1", "Duplicate")
+      assert message =~ "Invoice is not active"
     end
   end
 

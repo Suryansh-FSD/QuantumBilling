@@ -24,6 +24,7 @@ defmodule QuantumBilling.Audit.Catalog do
      :create},
     {"e_invoice_failed", "E-invoice failed", "Invoices", "hero-exclamation-triangle", :danger},
     {"generate_irn", "Generated e-invoice (IRN)", "Invoices", "hero-document-check", :create},
+    {"invoice_irn_cancelled", "Cancelled e-invoice (IRN)", "Invoices", "hero-x-circle", :danger},
     # Quotations
     {"create_quotation", "Created quotation", "Quotations", "hero-document-plus", :create},
     {"update_quotation", "Edited quotation", "Quotations", "hero-pencil-square", :update},
