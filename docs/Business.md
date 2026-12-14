@@ -254,7 +254,7 @@ For example, 2.5 units at AED 99.99 produce AED 249.98. At 5%, VAT is AED 12.50 
 
 Totals are saved with the invoice rather than reconstructed whenever it is viewed. Changing calculation code later therefore does not silently recalculate every old document.
 
-Exchange rate, export type, and LUT fields exist in the model too. Each invoice is billed and totalled in its own currency, and reports add amounts as stored; the one conversion is an export's lines in the GSTR-1 export (section 12). These fields do not establish a complete foreign-exchange ledger or all export tax treatments.
+Exchange rate, export type, and LUT fields exist in the model too. Each invoice is billed and totalled in its own currency, and reports add amounts as stored. The conversions to rupees are a foreign-currency invoice's e-invoice (section 8) and an export's lines in the GSTR-1 export (section 12). These fields do not establish a complete foreign-exchange ledger or all export tax treatments.
 
 ### Status and document actions
 
@@ -333,7 +333,11 @@ Successful reconciliation saves the payment reference, updates open screens, rec
 
 E-invoice registration is part of India GST. A VAT business has no e-invoice actions, and an invoice raised under VAT is refused even if the business later switches back to GST. The API answers `409 gst_only`.
 
-Only an invoice whose client has a GSTIN can be registered. A domestic B2C supply needs no IRN, so its invoice has no Generate IRN action, and the API, the XML download and the worker refuse it. Exports do need an IRN, but export e-invoicing (supply types EXPWP and EXPWOP, the `URP` buyer and export details) is not supported yet, so an export without a client GSTIN is refused with a message saying so. The API answers both with `409 einvoice_not_applicable`.
+An invoice can be registered when its client has a GSTIN or it is an export. A domestic B2C supply needs no IRN, so its invoice has no Generate IRN action, and the API, the XML download and the worker refuse it; the API answers `409 einvoice_not_applicable`.
+
+An export is decided as in GSTR-1 (section 12): export type `EXPORT_WITH_PAY` or `EXPORT_WITHOUT_PAY`, or the form's "Export Invoice", to a buyer with no GSTIN. A buyer with a GSTIN is in India, so its invoice stays B2B whatever its export type. An export's e-invoice has supply type EXPWP (IGST paid, refund claimed) or EXPWOP (under a LUT or bond), chosen as GSTR-1 chooses WPAY and WOPAY. Its buyer is unregistered (`URP`) and abroad (state code and place of supply 96, PIN 999999), so no Indian PIN is needed. Its export details say whether a refund is claimed and, for a foreign-currency invoice, name the currency. The country code is left out, because a GST business can't record a client's country yet.
+
+The e-invoice is in rupees. A foreign-currency invoice is converted at its own exchange rate, with each figure's rounding put on its largest line so the lines add up, and the invoice's own total is given as the foreign-currency total. The round-off takes up whatever conversion leaves between the lines and that total. An export is refused, naming what to correct, when it charges CGST or SGST, or when it is marked as without payment but charges IGST. Any invoice in a foreign currency is refused when it has no exchange rate or the default rate of 1. The exchange rate can't be set in the invoice form yet.
 
 Requesting an e-invoice queues an Oban job and immediately shows Pending E-Invoice. The worker is designed to validate the invoice and then request an IRN. Success stores the IRN, acknowledgement number/date, signed QR payload, and signed invoice data; failure records E-Invoice Failed and is eligible for worker retry. The job carries the invoice's business, so it reads that business's IRP credentials and updates the invoice in its own books.
 

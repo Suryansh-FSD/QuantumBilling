@@ -142,7 +142,8 @@ defmodule QuantumBillingWeb.API.ActionsTest do
       assert %{"error" => %{"code" => "einvoice_not_applicable"}} = json_response(conn, 409)
     end
 
-    test "rejects an export without a GSTIN as unsupported, with the same code" do
+    # A buyer abroad has no GSTIN, but an export still needs an IRN.
+    test "queues an export without a GSTIN, unlike domestic B2C" do
       {raw, _key} = api_key_fixture(["invoices:e_invoice"])
       invoice = invoice()
 
@@ -153,10 +154,7 @@ defmodule QuantumBillingWeb.API.ActionsTest do
 
       conn = raw |> api_conn() |> api_post(~p"/api/v1/invoices/#{invoice.id}/e-invoice", %{})
 
-      assert %{"error" => %{"code" => "einvoice_not_applicable", "message" => message}} =
-               json_response(conn, 409)
-
-      assert message =~ "exports is not supported"
+      assert json_response(conn, 202)["data"]["status"] == "queued"
     end
 
     test "queues registration and says so; a registered invoice says that instead" do

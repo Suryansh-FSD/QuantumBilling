@@ -165,8 +165,8 @@ defmodule QuantumBillingWeb.API.V1.InvoiceController do
   `POST /invoices/:id/e-invoice`: queues registration with the IRP. Answers
   202 while queued; the result arrives as `invoice.e_invoice_generated` or
   `invoice.e_invoice_failed`, or by fetching the invoice. A VAT invoice or
-  business gets 409 `gst_only`, and an invoice without a client GSTIN (a
-  domestic B2C supply, or an export) gets 409 `einvoice_not_applicable`.
+  business gets 409 `gst_only`, and a domestic B2C supply (no client GSTIN,
+  and not an export) gets 409 `einvoice_not_applicable`.
   """
   def register_e_invoice(conn, %{"id" => id}) do
     Idempotency.run(conn, fn ->

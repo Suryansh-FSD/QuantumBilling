@@ -1981,7 +1981,7 @@
     "/invoices/{id}/e-invoice": {
       "post": {
         "summary": "Queue IRN registration",
-        "description": "India GST only. A VAT invoice, or any invoice of a VAT business, is refused with 409 and code `gst_only`. An invoice without a client GSTIN (a domestic B2C supply, or an export, which is not supported yet) is refused with 409 and code `einvoice_not_applicable`.",
+        "description": "India GST only. A VAT invoice, or any invoice of a VAT business, is refused with 409 and code `gst_only`. A domestic B2C supply (no client GSTIN, and not an export) is refused with 409 and code `einvoice_not_applicable`. An export to a client with no GSTIN is registered as EXPWP or EXPWOP, in rupees at the invoice's exchange rate.",
         "responses": {
           "200": {
             "description": "Already registered",

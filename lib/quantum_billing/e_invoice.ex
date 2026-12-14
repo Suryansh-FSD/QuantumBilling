@@ -10,6 +10,7 @@ defmodule QuantumBilling.EInvoice do
 
   alias QuantumBilling.EInvoice.Payload
   alias QuantumBilling.GST
+  alias QuantumBilling.Invoices.Export
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Money
   alias QuantumBilling.Settings
@@ -39,11 +40,15 @@ defmodule QuantumBilling.EInvoice do
 
   @doc """
   Converts the invoice into the official NIC JSON payload format for the IRP API.
+
+  Supply type, buyer, amounts (in rupees) and export details are worked out
+  as `Payload` works them out for the XML, so the two describe one invoice.
   """
   def to_json(%Invoice{} = invoice) do
     organization = Settings.get_organization()
-    sup_typ = supply_type(invoice)
-    export? = sup_typ in ["EXPWP", "EXPWOP"]
+    sup_typ = Payload.supply_type(invoice)
+    export? = Export.export?(invoice)
+    values = Payload.values(invoice)
 
     buyer_details =
       if export? do
@@ -90,49 +95,51 @@ defmodule QuantumBilling.EInvoice do
       },
       "BuyerDetails" => buyer_details,
       "ItemList" =>
-        Enum.map(invoice.items || [], fn item ->
+        Enum.map(Payload.lines(invoice), fn %{item: item} = line ->
           %{
             "SlNo" => to_string(item.position || 1),
             "PrdDesc" => item.description,
             "HsnCd" => item.hsn_sac,
             "Qty" => quantity(item.quantity),
             "Unit" => item.unit,
-            "UnitPrice" => rupees(item.rate),
-            "TotAmt" => rupees(item.amount),
+            "UnitPrice" => rupees(line.unit_price),
+            "TotAmt" => rupees(line.amount),
             "GstRt" => item.tax_rate,
-            "TotItemVal" => rupees(item.amount)
+            "TotItemVal" => rupees(line.amount)
           }
         end),
-      "ValDetails" => %{
-        # On a reverse-charge invoice the tax is reported though not charged:
-        # the charged columns are 0 and the recipient's tax is in rc_*.
-        "AssVal" => rupees(invoice.taxable_value),
-        "CgstVal" => rupees(Payload.reported_tax(invoice, :cgst)),
-        "SgstVal" => rupees(Payload.reported_tax(invoice, :sgst)),
-        "IgstVal" => rupees(Payload.reported_tax(invoice, :igst)),
-        "CesVal" => rupees(Payload.reported_tax(invoice, :cess)),
-        "RndOffAmt" => rupees(invoice.round_off),
-        "TotInvVal" => rupees(invoice.grand_total)
-      }
+      "ValDetails" =>
+        %{
+          # On a reverse-charge invoice the tax is reported though not charged:
+          # the charged columns are 0 and the recipient's tax is in rc_*.
+          "AssVal" => rupees(values.assessable),
+          "CgstVal" => rupees(values.cgst),
+          "SgstVal" => rupees(values.sgst),
+          "IgstVal" => rupees(values.igst),
+          "CesVal" => rupees(values.cess),
+          "RndOffAmt" => rupees(values.round_off),
+          "TotInvVal" => rupees(values.total)
+        }
+        |> put_present("TotInvValFc", values.total_foreign && rupees(values.total_foreign))
     }
 
     if export? do
-      Map.put(payload, "ExpDetails", %{
-        "ForCur" => invoice.currency || "INR",
-        "RefClm" => if(sup_typ == "EXPWP", do: "Y", else: "N")
-      })
+      Map.put(
+        payload,
+        "ExpDetails",
+        put_present(
+          %{"RefClm" => if(sup_typ == "EXPWP", do: "Y", else: "N")},
+          "ForCur",
+          if(Export.foreign_currency?(invoice), do: invoice.currency)
+        )
+      )
     else
       payload
     end
   end
 
-  defp supply_type(%Invoice{export_type: "EXPORT_WITH_PAY"}), do: "EXPWP"
-  defp supply_type(%Invoice{export_type: "EXPORT_WITHOUT_PAY"}), do: "EXPWOP"
-  defp supply_type(%Invoice{invoice_type: "Export Invoice"}), do: "EXPWOP"
-
-  defp supply_type(%Invoice{client_gstin: gstin}) do
-    if present?(gstin), do: "B2B", else: "B2C"
-  end
+  defp put_present(map, _key, nil), do: map
+  defp put_present(map, key, value), do: Map.put(map, key, value)
 
   @doc """
   The GSTIN a live IRN request is made under: the one saved on the invoice.
@@ -161,22 +168,16 @@ defmodule QuantumBilling.EInvoice do
     end
   end
 
-  @doc "Whether the buyer is registered for domestic e-invoicing."
-  def eligible?(%Invoice{} = invoice), do: present?(invoice.client_gstin)
-
   @doc """
-  Why an invoice that is not `eligible?/1` gets no IRN. A domestic B2C supply
-  needs none; an export does, but export e-invoicing is not supported yet.
+  Whether the invoice gets an IRN: a supply to a registered buyer, or an
+  export (`QuantumBilling.Invoices.Export.export?/1`).
   """
-  def not_applicable_message(%Invoice{} = invoice) do
-    if export?(invoice),
-      do: "E-invoicing for exports is not supported yet.",
-      else: "E-invoicing is not applicable to domestic B2C supplies."
-  end
+  def eligible?(%Invoice{} = invoice),
+    do: present?(invoice.client_gstin) or Export.export?(invoice)
 
-  # The form marks an export by its type; the API can also set export_type.
-  defp export?(%Invoice{invoice_type: "Export Invoice"}), do: true
-  defp export?(%Invoice{export_type: type}), do: present?(type) and type != "DOMESTIC"
+  @doc "Why an invoice that is not `eligible?/1` gets no IRN: a domestic B2C supply needs none."
+  def not_applicable_message(%Invoice{}),
+    do: "E-invoicing is not applicable to domestic B2C supplies."
 
   # The IRP takes rupees and quantities as JSON numbers; amounts are stored in paise.
   defp rupees(nil), do: 0
@@ -203,14 +204,18 @@ defmodule QuantumBilling.EInvoice do
   end
 
   defp gst_problems(invoice, organization) do
+    export? = Export.export?(invoice)
+
     problems =
       [
         status(invoice),
         unless(eligible?(invoice), do: not_applicable_message(invoice)),
         document_type(invoice),
         seller(organization),
-        buyer(invoice),
-        place_of_supply(invoice),
+        buyer(invoice, export?),
+        place_of_supply(invoice, export?),
+        export_tax(invoice, export?),
+        exchange_rate(invoice),
         items(invoice),
         line_tax(invoice)
       ]
@@ -253,8 +258,9 @@ defmodule QuantumBilling.EInvoice do
     ]
   end
 
-  # GSTIN checked only when present; B2C buyers have none.
-  defp buyer(%Invoice{} = invoice) do
+  # GSTIN checked only when present; B2C buyers have none. A buyer abroad
+  # has no Indian PIN: the IRP takes 999999 for one.
+  defp buyer(%Invoice{} = invoice, export?) do
     [
       unless(present?(invoice.client_name), do: "The client's name is missing."),
       if(present?(invoice.client_gstin) and not GST.valid_gstin?(invoice.client_gstin),
@@ -264,16 +270,37 @@ defmodule QuantumBilling.EInvoice do
       unless(present?(invoice.client_city),
         do: "The client's city is missing. Add it to the client and re-save the invoice."
       ),
-      unless(pincode?(invoice.client_pincode),
+      unless(export? or pincode?(invoice.client_pincode),
         do:
           "The client's six-digit PIN code is missing. Add it to the client and re-save the invoice."
       )
     ]
   end
 
-  defp place_of_supply(%Invoice{place_of_supply: place}) do
+  # An export's place of supply is outside India; the e-invoice says 96.
+  defp place_of_supply(_invoice, true = _export?), do: nil
+
+  defp place_of_supply(%Invoice{place_of_supply: place}, false = _export?) do
     unless GST.state_code(place) do
       "The place of supply is missing or is not a recognised state."
+    end
+  end
+
+  # The same rules GSTR-1 files the export under.
+  defp export_tax(invoice, true = _export?),
+    do: Enum.map(Export.tax_problems(invoice), &"This export #{&1}.")
+
+  defp export_tax(_invoice, false = _export?), do: nil
+
+  # The e-invoice is in rupees, whatever the invoice's currency.
+  defp exchange_rate(invoice) do
+    case Export.rate_problem(invoice) do
+      nil ->
+        nil
+
+      problem ->
+        "This invoice #{problem}. The e-invoice is reported in rupees, " <>
+          "so the invoice needs the rate it was converted at."
     end
   end
 

@@ -212,6 +212,13 @@ defmodule QuantumBillingWeb.InvoiceShowLiveTest do
       refute has_element?(view, "#drawer-generate-irn")
     end
 
+    # A buyer abroad has no GSTIN either, but an export needs an IRN.
+    test "offers the IRN action for an export", %{conn: conn} do
+      invoice = create_invoice(%{"client_gstin" => nil, "invoice_type" => "Export Invoice"})
+      {:ok, view, _} = live(conn, ~p"/invoices/#{invoice.id}")
+      assert has_element?(view, "#drawer-generate-irn")
+    end
+
     # A tab opened before the action was hidden can still send the event.
     test "a stale IRN request for a domestic consumer says why it was refused", %{conn: conn} do
       invoice = create_invoice(%{"client_gstin" => nil})

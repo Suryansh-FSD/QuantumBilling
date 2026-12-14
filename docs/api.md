@@ -91,7 +91,7 @@ validation errors. Error responses never repeat the values you sent.
 | 409 | `idempotency_in_progress` | The first request with this key has not finished |
 | 409 | `already_paid`, `cancelled`, `already_cancelled`, `paid`, `credited`, `irn_registered`, `live_e_way_bill` | The action conflicts with the invoice's state; see the action below |
 | 409 | `gst_only` | An India GST feature (IRP e-invoice) asked of a VAT business or a VAT invoice |
-| 409 | `einvoice_not_applicable` | An IRP e-invoice asked of an invoice without a client GSTIN: a domestic B2C supply, which needs none, or an export, which is not supported yet |
+| 409 | `einvoice_not_applicable` | An IRP e-invoice asked of a domestic B2C supply (no client GSTIN, and not an export), which needs none |
 | 422 | `validation_failed` | The body was rejected; see `fields` |
 | 422 | `idempotency_mismatch` | The key was already used for a different request |
 | 429 | `rate_limited` | Too many requests; wait `retry-after` seconds |
@@ -391,9 +391,11 @@ Queues registration with the IRP; the body is `{}`. Answers **202**
 `{"data": {"status": "queued", …}}`, or 200 `already_registered`. Refused with
 409 `cancelled` for a cancelled invoice and `paid` for a paid one: registering
 would overwrite that status, and 409 `gst_only` when the business charges VAT
-or the invoice was raised under VAT. An invoice without a client GSTIN is
-refused with 409 `einvoice_not_applicable`: a domestic B2C supply needs no IRN,
-and export e-invoicing is not supported yet. The outcome
+or the invoice was raised under VAT. A domestic B2C supply needs no IRN and is
+refused with 409 `einvoice_not_applicable`. An export (`export_type`
+`EXPORT_WITH_PAY` or `EXPORT_WITHOUT_PAY`, or the "Export Invoice" type, to a
+client with no GSTIN) is registered as EXPWP or EXPWOP, in rupees at the
+invoice's exchange rate. The outcome
 arrives as `invoice.e_invoice_generated` / `invoice.e_invoice_failed`, or by
 fetching the invoice: `e_invoice.irn` is set, and `e_invoice.mode` says `live`
 or `demo` (made by the sandbox, never filed with the government). Needs

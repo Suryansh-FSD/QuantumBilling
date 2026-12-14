@@ -5,9 +5,13 @@ defmodule QuantumBilling.EInvoice.Payload do
   INV-01 names and nesting map one-to-one to the GST JSON schema, so a GSP
   integration is a mechanical transform. This is not a registered e-invoice
   (no IRN or signed QR). Values are `{:characters, _}` so `Saxy` escapes them.
+
+  Amounts are in rupees whatever the invoice's currency: a foreign-currency
+  invoice is converted at its exchange rate (`lines/1`, `values/1`).
   """
 
   alias QuantumBilling.GST
+  alias QuantumBilling.Invoices.Export
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Invoices.InvoiceItem
   alias QuantumBilling.Money
@@ -15,9 +19,11 @@ defmodule QuantumBilling.EInvoice.Payload do
 
   @version "1.1"
 
-  # Bill of Supply and Export Invoice are absent on purpose; see EInvoice.validate/2.
+  # Bill of Supply is absent on purpose; see EInvoice.validate/2. An export is
+  # an INV whose supply type (EXPWP or EXPWOP) says it is one.
   @types %{
     "Tax Invoice" => "INV",
+    "Export Invoice" => "INV",
     "Credit Note" => "CRN",
     "Debit Note" => "DBN"
   }
@@ -39,8 +45,10 @@ defmodule QuantumBilling.EInvoice.Payload do
        seller_details(organization),
        buyer_details(invoice),
        item_list(invoice),
-       value_details(invoice)
-     ]}
+       value_details(invoice),
+       export_details(invoice)
+     ]
+     |> compact()}
   end
 
   defp comment(invoice) do
@@ -61,8 +69,17 @@ defmodule QuantumBilling.EInvoice.Payload do
      ]}
   end
 
-  defp supply_type(%Invoice{client_gstin: gstin}) do
-    if GST.valid_gstin?(gstin), do: "B2B", else: "B2C"
+  @doc """
+  The supply type: EXPWP or EXPWOP for an export, with or without IGST paid;
+  B2B for a registered buyer; else B2C, which the IRP refuses and
+  `EInvoice.validate/2` stops first.
+  """
+  def supply_type(%Invoice{} = invoice) do
+    cond do
+      Export.export?(invoice) -> if Export.kind(invoice) == :wpay, do: "EXPWP", else: "EXPWOP"
+      GST.valid_gstin?(invoice.client_gstin) -> "B2B"
+      true -> "B2C"
+    end
   end
 
   defp doc_details(invoice) do
@@ -89,8 +106,32 @@ defmodule QuantumBilling.EInvoice.Payload do
      |> compact()}
   end
 
+  # A buyer outside India is unregistered ("URP"), in "Other Countries" (96),
+  # with the PIN the IRP takes for an address abroad.
+  @abroad "96"
+  @abroad_pin "999999"
+
   # From the invoice's snapshot, not the client record.
   defp buyer_details(invoice) do
+    if Export.export?(invoice), do: buyer_abroad(invoice), else: buyer_in_india(invoice)
+  end
+
+  defp buyer_abroad(invoice) do
+    {"BuyerDtls", [],
+     [
+       element("Gstin", "URP"),
+       element("LglNm", invoice.client_name),
+       element("Pos", @abroad),
+       element("Addr1", first_line(invoice.client_billing_address)),
+       maybe("Addr2", rest_lines(invoice.client_billing_address)),
+       element("Loc", invoice.client_city),
+       element("Pin", @abroad_pin),
+       element("Stcd", @abroad)
+     ]
+     |> compact()}
+  end
+
+  defp buyer_in_india(invoice) do
     {"BuyerDtls", [],
      [
        maybe("Gstin", if(GST.valid_gstin?(invoice.client_gstin), do: invoice.client_gstin)),
@@ -109,23 +150,44 @@ defmodule QuantumBilling.EInvoice.Payload do
   end
 
   defp item_list(invoice) do
-    intra_state? = Invoice.intra_state?(invoice)
-
     items =
-      invoice.items
-      |> Enum.zip(QuantumBilling.Tax.GST.invoice_line_heads(invoice, intra_state?))
+      invoice
+      |> lines()
       |> Enum.with_index(1)
-      |> Enum.map(fn {{item, heads}, index} ->
-        item(item, index, heads, Invoice.gst_reverse_charge?(invoice))
-      end)
+      |> Enum.map(fn {line, index} -> item(line, index, Invoice.gst_reverse_charge?(invoice)) end)
 
     {"ItemList", [], items}
   end
 
+  @doc """
+  Each line with its unit price, amount and tax heads in paise. A foreign-
+  currency invoice is converted at its exchange rate, each figure's rounding
+  going on its largest line, so the lines add up to `values/1`.
+  """
+  def lines(%Invoice{items: items} = invoice) when is_list(items) do
+    heads = QuantumBilling.Tax.GST.invoice_line_heads(invoice, Invoice.intra_state?(invoice))
+
+    items
+    |> Enum.zip(heads)
+    |> Enum.map(fn {item, {cgst, sgst, igst}} ->
+      %{
+        item: item,
+        unit_price: Export.in_rupees(item.rate, invoice),
+        amount: InvoiceItem.amount(item),
+        cgst: cgst,
+        sgst: sgst,
+        igst: igst
+      }
+    end)
+    |> Export.lines_in_rupees([:amount, :cgst, :sgst, :igst], invoice)
+  end
+
+  def lines(%Invoice{}), do: []
+
   # With RegRev "Y" the IRP lets the item value leave out the tax, which the
   # recipient pays; the tax amounts are still reported.
-  defp item(%InvoiceItem{} = item, index, {cgst, sgst, igst}, reverse_charge?) do
-    amount = InvoiceItem.amount(item)
+  defp item(%{item: %InvoiceItem{} = item} = line, index, reverse_charge?) do
+    %{amount: amount, cgst: cgst, sgst: sgst, igst: igst} = line
     tax = cgst + sgst + igst
 
     {"Item", [],
@@ -137,7 +199,7 @@ defmodule QuantumBilling.EInvoice.Payload do
        element("HsnCd", item.hsn_sac),
        element("Qty", quantity(item.quantity)),
        element("Unit", unit_code(item.unit)),
-       element("UnitPrice", decimal(item.rate)),
+       element("UnitPrice", decimal(line.unit_price)),
        element("TotAmt", decimal(amount)),
        element("AssAmt", decimal(amount)),
        element("GstRt", percent(item.tax_rate)),
@@ -149,16 +211,71 @@ defmodule QuantumBilling.EInvoice.Payload do
   end
 
   defp value_details(invoice) do
+    values = values(invoice)
+
     {"ValDtls", [],
      [
-       element("AssVal", decimal(invoice.taxable_value)),
-       element("CgstVal", decimal(reported_tax(invoice, :cgst))),
-       element("SgstVal", decimal(reported_tax(invoice, :sgst))),
-       element("IgstVal", decimal(reported_tax(invoice, :igst))),
-       element("CesVal", decimal(reported_tax(invoice, :cess))),
-       element("RndOffAmt", decimal(invoice.round_off)),
-       element("TotInvVal", decimal(invoice.grand_total))
-     ]}
+       element("AssVal", decimal(values.assessable)),
+       element("CgstVal", decimal(values.cgst)),
+       element("SgstVal", decimal(values.sgst)),
+       element("IgstVal", decimal(values.igst)),
+       element("CesVal", decimal(values.cess)),
+       element("RndOffAmt", decimal(values.round_off)),
+       element("TotInvVal", decimal(values.total)),
+       maybe("TotInvValFc", values.total_foreign && decimal(values.total_foreign))
+     ]
+     |> compact()}
+  end
+
+  @doc """
+  The invoice's totals in paise, as the IRP reports them. A foreign-currency
+  invoice is converted at its exchange rate; its round-off is then what makes
+  the converted figures add up to the converted total, and `total_foreign`
+  is the total in its own currency (`nil` for rupees).
+  """
+  def values(%Invoice{} = invoice) do
+    converted = fn amount -> Export.in_rupees(amount, invoice) end
+    total = converted.(invoice.grand_total)
+    assessable = converted.(invoice.taxable_value)
+
+    round_off =
+      if Export.foreign_currency?(invoice) do
+        # The total holds the tax charged, which reverse charge leaves out.
+        charged =
+          [invoice.cgst_amount, invoice.sgst_amount, invoice.igst_amount, invoice.cess_amount]
+          |> Enum.map(converted)
+          |> Enum.sum()
+
+        total - assessable - charged
+      else
+        invoice.round_off || 0
+      end
+
+    %{
+      assessable: assessable,
+      cgst: converted.(reported_tax(invoice, :cgst)),
+      sgst: converted.(reported_tax(invoice, :sgst)),
+      igst: converted.(reported_tax(invoice, :igst)),
+      cess: converted.(reported_tax(invoice, :cess)),
+      round_off: round_off,
+      total: total,
+      total_foreign: if(Export.foreign_currency?(invoice), do: invoice.grand_total || 0)
+    }
+  end
+
+  # Only an export has these. RefClm: whether a refund of the IGST paid is
+  # claimed, which needs IGST to have been paid. ForCur only for a foreign
+  # currency. CntCode (the buyer's country) is left out: invoices don't record
+  # it, and the schema doesn't require it.
+  defp export_details(invoice) do
+    if Export.export?(invoice) do
+      {"ExpDtls", [],
+       [
+         element("RefClm", if(supply_type(invoice) == "EXPWP", do: "Y", else: "N")),
+         maybe("ForCur", if(Export.foreign_currency?(invoice), do: invoice.currency))
+       ]
+       |> compact()}
+    end
   end
 
   @doc """
