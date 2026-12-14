@@ -70,6 +70,145 @@ defmodule QuantumBilling.GSTNExporterTest do
   end
 
   describe "generate_gstr1_json/1" do
+    test "refuses inconsistent exports created through the invoice context" do
+      assert {:ok, _} =
+               Settings.update_section(
+                 Settings.get_organization(),
+                 %{"company_state" => "Maharashtra (27)"},
+                 :company
+               )
+
+      for {type, currency, rate} <- [
+            {"EXPORT_WITHOUT_PAY", "INR", "1"},
+            {"EXPORT_WITH_PAY", "USD", "1"}
+          ] do
+        assert {:ok, invoice} =
+                 QuantumBilling.Invoices.create_invoice(%{
+                   "invoice_date" => "2026-03-01",
+                   "client_name" => "Foreign buyer",
+                   "place_of_supply" => "Other Countries (96)",
+                   "export_type" => type,
+                   "currency" => currency,
+                   "exchange_rate" => rate,
+                   "items" => %{
+                     "0" => %{
+                       "description" => "Services",
+                       "quantity" => "1",
+                       "rate" => "1000",
+                       "tax_rate" => "18",
+                       "hsn_sac" => "998313"
+                     }
+                   }
+                 })
+
+        assert {:error, message} = GSTNExporter.generate_gstr1_json("032026")
+        assert message =~ invoice.invoice_number
+      end
+    end
+
+    test "accepts multi-line non-integer-rate exports created through create_invoice" do
+      assert {:ok, _} =
+               Settings.update_section(
+                 Settings.get_organization(),
+                 %{"company_state" => "Maharashtra (27)"},
+                 :company
+               )
+
+      assert {:ok, invoice} =
+               QuantumBilling.Invoices.create_invoice(%{
+                 "invoice_date" => "2026-03-01",
+                 "client_name" => "Foreign buyer",
+                 "place_of_supply" => "Other Countries (96)",
+                 "export_type" => "EXPORT_WITH_PAY",
+                 "currency" => "USD",
+                 "exchange_rate" => "82.50",
+                 "items" => %{
+                   "0" => %{
+                     "description" => "Design",
+                     "quantity" => "1",
+                     "rate" => "10.01",
+                     "tax_rate" => "18",
+                     "hsn_sac" => "998313"
+                   },
+                   "1" => %{
+                     "description" => "Engineering",
+                     "quantity" => "1",
+                     "rate" => "20.01",
+                     "tax_rate" => "18",
+                     "hsn_sac" => "998313"
+                   },
+                   "2" => %{
+                     "description" => "Support",
+                     "quantity" => "1",
+                     "rate" => "30.01",
+                     "tax_rate" => "18",
+                     "hsn_sac" => "998313"
+                   }
+                 }
+               })
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert [%{"exp_typ" => "WPAY", "inv" => [entry]}] = json["exp"]
+      assert entry["inum"] == invoice.invoice_number
+    end
+
+    test "reports exports separately and converts foreign currency to INR" do
+      export =
+        invoice(%{
+          invoice_number: "EXPORT-1",
+          client_gstin: nil,
+          export_type: "EXPORT_WITH_PAY",
+          currency: "USD",
+          exchange_rate: Decimal.new("80"),
+          place_of_supply: "Other Countries (96)",
+          taxable_value: 100_000,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          igst_amount: 18_000,
+          grand_total: 118_000
+        })
+
+      item(export, %{amount: 100_000, rate: 100_000})
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert [%{"exp_typ" => "WPAY", "inv" => [entry]}] = json["exp"]
+      assert entry["inum"] == "EXPORT-1"
+      assert entry["val"] == 94_400.0
+      assert [%{"txval" => 80_000.0, "iamt" => 14_400.0}] = entry["itms"]
+      assert json["b2cl"] == []
+      assert json["b2cs"] == []
+      assert [%{"txval" => 80_000.0}] = json["hsn"]["hsn_b2c"]
+    end
+
+    test "reports an export without payment and its credit note in export sections" do
+      export =
+        invoice(%{
+          invoice_number: "EXPORT-LUT",
+          client_gstin: nil,
+          export_type: "EXPORT_WITHOUT_PAY",
+          place_of_supply: "Other Countries (96)",
+          taxable_value: 100_000,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          igst_amount: 0,
+          grand_total: 100_000
+        })
+
+      item(export, %{amount: 100_000, rate: 100_000, tax_rate: 0})
+      note(export, %{subtotal: 50_000, tax_total: 0, grand_total: 50_000})
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+
+      assert [%{"exp_typ" => "WOPAY", "inv" => [%{"itms" => [line]}]}] =
+               json["exp"]
+
+      assert line["iamt"] == 0
+      assert [%{"typ" => "EXPWOP", "ntty" => "C", "val" => 500.0}] = json["cdnur"]
+      assert [%{"txval" => 500.0}] = json["hsn"]["hsn_b2c"]
+      assert json["b2cs"] == []
+      assert json["b2cl"] == []
+    end
+
     test "leaves VAT invoices and notes out after a switch back to GST" do
       today = Compliance.local_date()
       period = Calendar.strftime(today, "%m%Y")
