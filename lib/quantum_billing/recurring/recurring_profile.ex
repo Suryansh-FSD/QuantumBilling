@@ -25,6 +25,11 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
     field :auto_send_email, :boolean, default: true
     field :items_json, :string
 
+    # Failure tracking and circuit breaker
+    field :consecutive_failures, :integer, default: 0
+    field :last_failed_at, :utc_datetime
+    field :last_failure_reason, :string
+
     # Set when the profile is moved to the Bin. Never cast.
     field :deleted_at, :utc_datetime
 
@@ -37,15 +42,26 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
   end
 
   @castable ~w(title frequency next_run_date status auto_send_email client_id items_json month_end)a
+  @max_circuit_failures 3
 
   def changeset(profile, attrs) do
-    profile
-    |> cast(attrs, @castable)
-    |> set_billing_day()
-    |> validate_required([:title, :frequency, :next_run_date, :client_id])
-    |> validate_inclusion(:frequency, @frequencies)
-    |> validate_inclusion(:status, @statuses)
-    |> CustomFields.cast("recurring_profile", attrs)
+    changeset =
+      profile
+      |> cast(attrs, @castable)
+      |> set_billing_day()
+      |> validate_required([:title, :frequency, :next_run_date, :client_id])
+      |> validate_inclusion(:frequency, @frequencies)
+      |> validate_inclusion(:status, @statuses)
+      |> CustomFields.cast("recurring_profile", attrs)
+
+    if get_change(changeset, :status) == "Active" and profile.status == "Paused" do
+      changeset
+      |> put_change(:consecutive_failures, 0)
+      |> put_change(:last_failure_reason, nil)
+      |> put_change(:last_failed_at, nil)
+    else
+      changeset
+    end
   end
 
   defp set_billing_day(changeset) do
@@ -85,6 +101,59 @@ defmodule QuantumBilling.Recurring.RecurringProfile do
         invalid
     end
   end
+
+  @doc """
+  Records an execution failure on the profile. Counts at most one failure per
+  calendar `today` so job retries on the same day do not prematurely trip the
+  circuit breaker. Transitions to "Paused" once consecutive failures reach
+  `max_failures`.
+  """
+  def record_failure_changeset(
+        profile,
+        reason,
+        today \\ QuantumBilling.Compliance.local_date(),
+        max_failures \\ @max_circuit_failures
+      ) do
+    already_failed_today? =
+      not is_nil(profile.last_failed_at) and
+        Date.compare(DateTime.to_date(DateTime.add(profile.last_failed_at, 19_800, :second)), today) ==
+          :eq
+
+    failures =
+      if already_failed_today? do
+        max(profile.consecutive_failures || 0, 1)
+      else
+        (profile.consecutive_failures || 0) + 1
+      end
+
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+    reason_text = truncate_reason(reason)
+
+    changes = %{
+      consecutive_failures: failures,
+      last_failed_at: now,
+      last_failure_reason: reason_text
+    }
+
+    changes =
+      if failures >= max_failures do
+        Map.put(changes, :status, "Paused")
+      else
+        changes
+      end
+
+    change(profile, changes)
+  end
+
+  @doc """
+  Resets failure tracking on successful billing.
+  """
+  def reset_failure_changeset(profile) do
+    change(profile, consecutive_failures: 0, last_failure_reason: nil, last_failed_at: nil)
+  end
+
+  defp truncate_reason(reason) when is_binary(reason), do: reason
+  defp truncate_reason(reason), do: inspect(reason)
 
   @doc "Narrows `query` to profiles that are not in the Bin."
   def kept(query \\ __MODULE__) do

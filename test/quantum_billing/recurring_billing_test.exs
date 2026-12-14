@@ -398,6 +398,137 @@ defmodule QuantumBilling.RecurringBillingTest do
       # Stored rates are rupees, read through the same cast as the form: 4 × ₹2,500.
       assert item.amount == 1_000_000
     end
+
+    test "tracks consecutive failure, timestamp, and failure reason on billing error" do
+      client = client_fixture()
+      invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+      profile = profile_fixture(client, %{items_json: invalid_items})
+
+      assert {:error, _reason} = Recurring.process_profile(profile)
+
+      reloaded = Recurring.get_profile!(profile.id)
+      assert reloaded.consecutive_failures == 1
+      assert %DateTime{} = reloaded.last_failed_at
+      assert reloaded.last_failure_reason =~ "description" or reloaded.last_failure_reason =~ "blank"
+      assert reloaded.status == "Active"
+    end
+
+    test "trips circuit breaker and auto-pauses profile after 3 consecutive failures" do
+      client = client_fixture()
+      invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+      day1 = QuantumBilling.Compliance.local_date()
+      profile = profile_fixture(client, %{items_json: invalid_items, next_run_date: day1})
+
+      assert {:error, _} = Recurring.process_profile(profile, day1)
+      assert Recurring.get_profile!(profile.id).consecutive_failures == 1
+      assert Recurring.get_profile!(profile.id).status == "Active"
+
+      assert {:error, _} = Recurring.process_profile(profile, Date.add(day1, 1))
+      assert Recurring.get_profile!(profile.id).consecutive_failures == 2
+      assert Recurring.get_profile!(profile.id).status == "Active"
+
+      assert {:error, _} = Recurring.process_profile(profile, Date.add(day1, 2))
+      paused_profile = Recurring.get_profile!(profile.id)
+      assert paused_profile.consecutive_failures == 3
+      assert paused_profile.status == "Paused"
+
+      # Paused profile is excluded from due_profiles sweeps
+      assert Recurring.due_profiles() == []
+
+      # Direct processing returns {:skip, :not_active}
+      assert {:skip, :not_active} = Recurring.process_profile(paused_profile)
+    end
+
+    test "multiple attempts on the same day count at most one failure" do
+      client = client_fixture()
+      invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+      day1 = QuantumBilling.Compliance.local_date()
+      profile = profile_fixture(client, %{items_json: invalid_items, next_run_date: day1})
+
+      assert {:error, _} = Recurring.process_profile(profile, day1)
+      assert {:error, _} = Recurring.process_profile(profile, day1)
+      assert {:error, _} = Recurring.process_profile(profile, day1)
+
+      reloaded = Recurring.get_profile!(profile.id)
+      assert reloaded.consecutive_failures == 1
+      assert reloaded.status == "Active"
+    end
+
+    test "dispatches in-app warning notification on failure and error notification on circuit breaker" do
+      client = client_fixture()
+      invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+      day1 = QuantumBilling.Compliance.local_date()
+      profile = profile_fixture(client, %{items_json: invalid_items, next_run_date: day1})
+
+      assert {:error, _} = Recurring.process_profile(profile, day1)
+      %{notifications: [n1 | _]} = QuantumBilling.Notifications.feed()
+      assert n1.severity == "warning"
+      assert n1.title =~ "Recurring Billing Failed"
+
+      assert {:error, _} = Recurring.process_profile(profile, Date.add(day1, 1))
+      assert {:error, _} = Recurring.process_profile(profile, Date.add(day1, 2))
+
+      %{notifications: notifications} = QuantumBilling.Notifications.feed()
+
+      assert Enum.any?(notifications, fn n ->
+               n.severity == "error" and n.title =~ "Recurring Billing Paused"
+             end)
+    end
+
+    test "second circuit breaker pause after resume dispatches a new error notification" do
+      client = client_fixture()
+      invalid_items = Jason.encode!([%{"description" => "", "quantity" => 0, "rate" => 100}])
+      day1 = QuantumBilling.Compliance.local_date()
+      profile = profile_fixture(client, %{items_json: invalid_items, next_run_date: day1})
+
+      for offset <- 0..2 do
+        assert {:error, _} = Recurring.process_profile(profile, Date.add(day1, offset))
+      end
+
+      assert {:ok, resumed} = Recurring.update_profile(Recurring.get_profile!(profile.id), %{status: "Active"})
+
+      for offset <- 3..5 do
+        assert {:error, _} = Recurring.process_profile(resumed, Date.add(day1, offset))
+      end
+
+      %{notifications: notifications} = QuantumBilling.Notifications.feed()
+
+      pause_notifications =
+        Enum.filter(notifications, fn n ->
+          n.severity == "error" and n.title =~ "Recurring Billing Paused"
+        end)
+
+      assert length(pause_notifications) == 2
+    end
+
+    test "successful billing resets consecutive_failures and last_failure_reason" do
+      client = client_fixture()
+
+      profile =
+        profile_fixture(client)
+        |> Ecto.Changeset.change(consecutive_failures: 2, last_failure_reason: "Previous failure")
+        |> Repo.update!()
+
+      assert {:ok, _invoice} = Recurring.process_profile(profile)
+
+      updated = Recurring.get_profile!(profile.id)
+      assert updated.consecutive_failures == 0
+      assert updated.last_failure_reason == nil
+    end
+
+    test "manually activating a paused profile resets failures and re-arms circuit breaker" do
+      client = client_fixture()
+
+      profile =
+        profile_fixture(client, %{status: "Paused"})
+        |> Ecto.Changeset.change(consecutive_failures: 3, last_failure_reason: "Error")
+        |> Repo.update!()
+
+      assert {:ok, updated} = Recurring.update_profile(profile, %{status: "Active"})
+      assert updated.status == "Active"
+      assert updated.consecutive_failures == 0
+      assert updated.last_failure_reason == nil
+    end
   end
 
   describe "enqueue_due_profiles/1" do

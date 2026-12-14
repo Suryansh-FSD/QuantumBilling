@@ -134,7 +134,7 @@ defmodule QuantumBilling.Recurring do
         %{"status" => %{"to" => "Active"}} = requested when map_size(requested) == 1 ->
           :recurring_profile_resumed
 
-        _other ->
+        _ ->
           :recurring_profile_updated
       end
 
@@ -303,7 +303,10 @@ defmodule QuantumBilling.Recurring do
         with {:ok, current} <- lock_due_profile(profile, today),
              {:ok, invoices, next_date} <- issue_due_cycles(current, today, []),
              {:ok, _saved} <-
-               current |> Ecto.Changeset.change(next_run_date: next_date) |> Repo.update() do
+               current
+               |> RecurringProfile.reset_failure_changeset()
+               |> Ecto.Changeset.change(next_run_date: next_date)
+               |> Repo.update() do
           {:ok, {current, invoices}}
         end
       end)
@@ -318,9 +321,119 @@ defmodule QuantumBilling.Recurring do
         {:skip, reason}
 
       {:error, reason} ->
-        {:error, reason}
+        handle_billing_failure(profile, reason, today)
     end
   end
+
+  defp handle_billing_failure(%RecurringProfile{} = profile, reason, today) do
+    current_profile = Repo.get(RecurringProfile, profile.id) || profile
+    reason_str = describe_failure_reason(reason)
+
+    already_failed_today? =
+      not is_nil(current_profile.last_failed_at) and
+        Date.compare(
+          DateTime.to_date(DateTime.add(current_profile.last_failed_at, 19_800, :second)),
+          today
+        ) == :eq
+
+    case current_profile
+         |> RecurringProfile.record_failure_changeset(reason_str, today)
+         |> Repo.update() do
+      {:ok, updated} ->
+        failures = updated.consecutive_failures
+        circuit_broken? = updated.status == "Paused" and failures >= 3
+
+        cond do
+          already_failed_today? ->
+            :ok
+
+          circuit_broken? ->
+            Logger.error(
+              "[Recurring] profile #{profile.id} (\"#{profile.title}\") auto-paused by circuit breaker " <>
+                "after #{failures} consecutive failures. Reason: #{reason_str}"
+            )
+
+            Audit.log_event(
+              :recurring_profile_circuit_broken,
+              "RecurringProfile",
+              updated.id,
+              label: updated.title,
+              details: %{
+                title: updated.title,
+                consecutive_failures: failures,
+                reason: reason_str
+              }
+            )
+
+            Notifications.notify(%{
+              kind: "invoice",
+              severity: "error",
+              title: "Recurring Billing Paused: #{updated.title}",
+              body: "Auto-paused after #{failures} consecutive failures. Reason: #{reason_str}",
+              path: "/recurring",
+              dedupe_key: "recurring_circuit_breaker:#{updated.id}:#{Date.to_iso8601(today)}"
+            })
+
+          true ->
+            Logger.warning(
+              "[Recurring] profile #{profile.id} (\"#{profile.title}\") failed attempt #{failures} of 3: #{reason_str}"
+            )
+
+            Notifications.notify(%{
+              kind: "invoice",
+              severity: "warning",
+              title: "Recurring Billing Failed: #{updated.title}",
+              body: "Attempt #{failures} of 3 failed. Reason: #{reason_str}",
+              path: "/recurring",
+              dedupe_key: "recurring_failure:#{updated.id}:#{Date.to_iso8601(today)}:#{failures}"
+            })
+        end
+
+      {:error, changeset} ->
+        Logger.error(
+          "[Recurring] failed to record failure state on profile #{profile.id}: #{inspect(changeset.errors)}"
+        )
+    end
+
+    {:error, reason}
+  end
+
+  defp describe_failure_reason(%Ecto.Changeset{} = changeset) do
+    errors =
+      changeset
+      |> Ecto.Changeset.traverse_errors(fn {msg, opts} ->
+        Enum.reduce(opts, msg, fn {key, value}, acc ->
+          String.replace(acc, "%{#{key}}", to_string(value))
+        end)
+      end)
+      |> flatten_errors()
+      |> Enum.join("; ")
+
+    if errors == "", do: "Validation failed", else: errors
+  end
+
+  defp describe_failure_reason(reason) when is_binary(reason), do: reason
+  defp describe_failure_reason(reason) when is_atom(reason), do: Atom.to_string(reason)
+  defp describe_failure_reason(reason), do: inspect(reason)
+
+  defp flatten_errors(errors, prefix \\ nil)
+
+  defp flatten_errors(errors, prefix) when is_map(errors) do
+    Enum.flat_map(errors, fn {field, value} -> flatten_errors(value, error_label(prefix, field)) end)
+  end
+
+  defp flatten_errors([%{} | _] = lines, prefix) do
+    lines
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {errors, n} -> flatten_errors(errors, "#{prefix} line #{n}") end)
+  end
+
+  defp flatten_errors(messages, prefix) when is_list(messages) do
+    ["#{prefix} #{Enum.join(messages, ", ")}"]
+  end
+
+  defp error_label(nil, field), do: to_string(field)
+  defp error_label(prefix, field), do: "#{prefix} #{field}"
 
   defp lock_due_profile(%RecurringProfile{id: id, next_run_date: scheduled}, today) do
     profile =
