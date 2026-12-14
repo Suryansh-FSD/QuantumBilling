@@ -36,6 +36,7 @@ defmodule QuantumBilling.Quotations do
   alias QuantumBilling.Quotations.QuotationItem
   alias QuantumBilling.Repo
   alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.DocumentCounter
   alias QuantumBilling.Settings.Organization
   alias QuantumBilling.Webhooks
 
@@ -252,20 +253,15 @@ defmodule QuantumBilling.Quotations do
     end)
     |> Multi.insert(:quotation, fn %{organization: locked} ->
       trusted =
-        %{number: Settings.next_quotation_number(locked), user_id: actor_user_id(actor)}
+        %{user_id: actor_user_id(actor)}
         |> Map.merge(Invoices.company_snapshot(locked))
         |> Map.merge(Invoices.layout_snapshot(template))
         |> Map.put(:default_currency, Organization.currency_code(locked))
         |> Map.merge(Organization.invoice_tax_snapshot(locked))
 
-      Quotation.changeset(%Quotation{}, attrs, trusted)
-    end)
-    |> Multi.run(:advance_number, fn repo, %{organization: organization} ->
-      organization
-      |> Ecto.Changeset.change(%{
-        quotation_next_number: (organization.quotation_next_number || 1) + 1
-      })
-      |> repo.insert_or_update()
+      %Quotation{}
+      |> Quotation.changeset(attrs, trusted)
+      |> DocumentCounter.assign_next(locked, "quotation", :quotation_date, :number)
     end)
     |> Repo.transaction()
     |> case do
@@ -308,6 +304,7 @@ defmodule QuantumBilling.Quotations do
           current
           |> Repo.preload(:items)
           |> Quotation.changeset(attrs, trusted)
+          |> DocumentCounter.keep_numbering_period(:quotation_date)
           |> Ecto.Changeset.put_change(:revision, current.revision + 1)
           |> Repo.update()
           |> case do

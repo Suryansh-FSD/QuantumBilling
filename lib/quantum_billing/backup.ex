@@ -30,15 +30,16 @@ defmodule QuantumBilling.Backup do
   alias QuantumBilling.Quotations.QuotationItem
   alias QuantumBilling.Recurring.RecurringProfile
   alias QuantumBilling.Repo
+  alias QuantumBilling.Settings.DocumentCounter
   alias QuantumBilling.Settings.Organization
   alias QuantumBilling.TaxRates.TaxRate
   alias QuantumBilling.Templates.InvoiceTemplate
   alias QuantumBilling.Uploads
 
-  @version "3.4"
+  @version "3.5"
 
   # Older files are still restored; upgrade/1 brings them to the current shape.
-  @readable_versions ["2.0", "2.1", "3.0", "3.1", "3.2", "3.3", @version]
+  @readable_versions ["2.0", "2.1", "3.0", "3.1", "3.2", "3.3", "3.4", @version]
 
   # Before 3.2 every record was GST; these are the VAT columns' values for it.
   @gst_defaults %{
@@ -86,7 +87,7 @@ defmodule QuantumBilling.Backup do
                     payment_terms_days opening_balance notes status outstanding deleted_at
                     custom_fields tax_number country)a
 
-  @invoice_fields ~w(id invoice_number invoice_type invoice_date due_date payment_terms
+  @invoice_fields ~w(id invoice_number numbering_period invoice_type invoice_date due_date payment_terms
                      place_of_supply client_id client_name client_gstin client_pan
                      client_billing_address client_email client_state client_city client_pincode
                      company_name company_address company_gstin company_state remarks terms
@@ -105,7 +106,7 @@ defmodule QuantumBilling.Backup do
 
   # deleted_at and public_token travel too: binned quotations stay in the Bin,
   # and a client's emailed link keeps working after a restore.
-  @quotation_fields ~w(id number quotation_date valid_until status revision accepted_revision
+  @quotation_fields ~w(id number numbering_period quotation_date valid_until status revision accepted_revision
                        accepted_total accepted_at place_of_supply currency
                        client_id client_name client_gstin client_pan client_billing_address
                        client_email client_state client_city client_pincode client_tax_number
@@ -146,7 +147,7 @@ defmodule QuantumBilling.Backup do
   @reverse_charge_fields ~w(rc_cgst_amount rc_sgst_amount rc_igst_amount rc_cess_amount
                             rc_tax_amount)a
 
-  @credit_note_fields ~w(id note_number note_type invoice_id client_id reason subtotal tax_total
+  @credit_note_fields ~w(id note_number numbering_period note_type invoice_id client_id reason subtotal tax_total
                          grand_total status custom_fields tax_regime tax_breakdown note_date rc_tax_amount tax_snapshot)a
 
   @tax_rate_fields ~w(id name category rate_bp exemption_reason is_default position archived_at
@@ -172,6 +173,7 @@ defmodule QuantumBilling.Backup do
 
   # Parents before children, so foreign keys resolve on restore.
   @sections [
+    {:document_counters, DocumentCounter, ~w(id series period_key next_number)a},
     {:field_definitions, FieldDefinition, @field_definition_fields},
     {:tax_rates, TaxRate, @tax_rate_fields},
     {:clients, Client, @client_fields},
@@ -281,6 +283,7 @@ defmodule QuantumBilling.Backup do
       Repo.transaction(
         fn ->
           # Children first.
+          Repo.delete_all(DocumentCounter)
           Repo.delete_all(AuditLog)
           Repo.delete_all(ComplianceTask)
           Repo.delete_all(ComplianceFiling)
@@ -310,13 +313,15 @@ defmodule QuantumBilling.Backup do
 
           # Rows keep their ids, so move every sequence past them.
           Enum.each(
-            ~w(field_definitions tax_rates clients quotations quotation_items invoices invoice_items e_way_bills e_way_bill_part_b_updates e_way_bill_extensions
+            ~w(document_counters field_definitions tax_rates clients quotations quotation_items invoices invoice_items e_way_bills e_way_bill_part_b_updates e_way_bill_extensions
                invoice_templates design_assets recurring_profiles credit_notes compliance_tasks
                compliance_filings audit_logs),
             &resync_sequence/1
           )
 
-          counts
+          organization = QuantumBilling.Settings.get_organization()
+          rebuilt = DocumentCounter.restore_missing(data, organization)
+          Map.update!(counts, :document_counters, &(&1 + rebuilt))
         end,
         timeout: :infinity
       )
@@ -682,8 +687,12 @@ defmodule QuantumBilling.Backup do
       rows when is_list(rows) -> Enum.map(rows, &upgrade_bill_validity/1)
       other -> other
     end)
-    |> Map.put("version", @version)
+    |> Map.put("version", "3.4")
+    |> upgrade()
   end
+
+  # Older backups use the organization-wide numbering fields.
+  defp upgrade(%{"version" => "3.4"} = data), do: Map.put(data, "version", @version)
 
   defp upgrade(data), do: data
 

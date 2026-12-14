@@ -32,6 +32,7 @@ defmodule QuantumBilling.Quotations.Quotation do
 
   schema "quotations" do
     field :number, :string
+    field :numbering_period, :string
     field :quotation_date, :date
     field :valid_until, :date
     field :status, :string, default: "Draft"

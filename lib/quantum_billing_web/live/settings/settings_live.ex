@@ -1650,6 +1650,11 @@ defmodule QuantumBillingWeb.SettingsLive do
 
         <p class="mt-2 text-xs text-base-content/50">
           GST allows up to 16 characters: letters, numbers, - and /.
+          Use <code>{"{FY}"}</code>
+          for 25-26, <code>{"{FYYY}"}</code>
+          for 2025-26, <code>{"{YY}"}</code>
+          for the document's two-digit year, or <code>{"{MM}"}</code>
+          for its month. Only a financial-year token resets the series on 1 April.
         </p>
       </div>
 

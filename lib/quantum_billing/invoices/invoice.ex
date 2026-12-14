@@ -53,6 +53,7 @@ defmodule QuantumBilling.Invoices.Invoice do
 
   schema "invoices" do
     field :invoice_number, :string
+    field :numbering_period, :string
     field :invoice_type, :string, default: "Tax Invoice"
     field :invoice_date, :date
     field :due_date, :date

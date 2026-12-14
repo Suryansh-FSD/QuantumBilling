@@ -15,6 +15,7 @@ defmodule QuantumBilling.CreditNotes.CreditNote do
   schema "credit_notes" do
     # Both set by `CreditNotes` from the business's series and timezone; never cast.
     field :note_number, :string
+    field :numbering_period, :string
     field :note_date, :date
     field :note_type, :string, default: "Credit"
     field :reason, :string
@@ -59,7 +60,7 @@ defmodule QuantumBilling.CreditNotes.CreditNote do
     |> Money.cast_amount(attrs, :subtotal, currency)
     |> Money.cast_amount(attrs, :tax_total, currency)
     |> Money.cast_amount(attrs, :grand_total, currency)
-    |> change(Map.take(trusted, [:note_number, :note_date]))
+    |> change(Map.take(trusted, [:note_number, :note_date, :numbering_period]))
     |> validate_required([
       :note_number,
       :note_date,

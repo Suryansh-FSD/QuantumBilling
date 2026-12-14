@@ -470,10 +470,11 @@ defmodule QuantumBilling.Settings.Organization do
     Enum.reduce(@series, changeset, fn {prefix, next}, changeset ->
       changeset
       |> validate_required([prefix, next])
-      |> validate_format(prefix, ~r/^[A-Za-z1-9][A-Za-z0-9\/-]*$/,
-        message: "must start with a letter or 1-9 and use only letters, numbers, - and /"
-      )
-      |> validate_length(prefix, max: 12)
+      |> validate_change(prefix, fn field, value ->
+        if QuantumBilling.Settings.DocumentCounter.valid_prefix?(value),
+          do: [],
+          else: [{field, "must use letters, numbers, -, /, or supported date tokens"}]
+      end)
       |> validate_number(next, greater_than: 0)
       |> validate_series_length(prefix, next)
     end)
@@ -484,9 +485,11 @@ defmodule QuantumBilling.Settings.Organization do
          Keyword.has_key?(changeset.errors, :invoice_number_padding) do
       changeset
     else
+      # Each token has a fixed expansion width, so this also checks the longest form.
       number =
-        document_number(
+        QuantumBilling.Settings.DocumentCounter.render_candidate(
           get_field(changeset, prefix),
+          ~D[2099-12-31],
           get_field(changeset, next),
           get_field(changeset, :invoice_number_padding)
         )

@@ -24,6 +24,7 @@ defmodule QuantumBilling.Invoices do
   alias QuantumBilling.Paging
   alias QuantumBilling.Repo
   alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.DocumentCounter
   alias QuantumBilling.Settings.Organization
   alias QuantumBilling.Templates
   alias QuantumBilling.Webhooks
@@ -546,7 +547,6 @@ defmodule QuantumBilling.Invoices do
     |> Multi.run(:invoice, fn repo, %{organization: locked, quotation: quotation} ->
       trusted =
         %{}
-        |> with_number(locked)
         |> with_company_snapshot(locked)
         |> with_layout_snapshot(template, organization)
         |> Map.put(:default_currency, Organization.currency_code(locked))
@@ -558,16 +558,10 @@ defmodule QuantumBilling.Invoices do
       changeset = Invoice.changeset(%Invoice{}, attrs, trusted)
 
       with :ok <- confirm_quotation_total(changeset, quotation, opts) do
-        repo.insert(changeset)
+        changeset
+        |> DocumentCounter.assign_next(locked, "invoice", :invoice_date, :invoice_number)
+        |> repo.insert()
       end
-    end)
-    |> Multi.run(:advance_number, fn repo, %{organization: organization} ->
-      # Without a settings row every invoice would get number 1.
-      organization
-      |> Ecto.Changeset.change(%{
-        invoice_next_number: (organization.invoice_next_number || 1) + 1
-      })
-      |> repo.insert_or_update()
     end)
     |> Repo.transaction()
     |> case do
@@ -682,6 +676,7 @@ defmodule QuantumBilling.Invoices do
         drop_layout_unless_draft(attrs, invoice),
         refresh_layout(attrs, invoice)
       )
+      |> DocumentCounter.keep_numbering_period(:invoice_date)
 
     changeset
     |> Repo.update()
@@ -1165,11 +1160,6 @@ defmodule QuantumBilling.Invoices do
   end
 
   defp announce({:error, _changeset} = result, _action, _opts), do: result
-
-  # Trusted fields: decided by the application, never by params.
-  defp with_number(trusted, organization) do
-    Map.put(trusted, :invoice_number, Settings.next_invoice_number(organization))
-  end
 
   defp with_company_snapshot(trusted, organization) do
     Map.merge(trusted, company_snapshot(organization))

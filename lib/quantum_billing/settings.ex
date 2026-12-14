@@ -17,6 +17,7 @@ defmodule QuantumBilling.Settings do
   alias QuantumBilling.Repo
   alias QuantumBilling.SecurityAlerts
   alias QuantumBilling.Settings.Organization
+  alias QuantumBilling.Settings.DocumentCounter
 
   @payee_fields Organization.payee_fields()
 
@@ -282,6 +283,15 @@ defmodule QuantumBilling.Settings do
     end)
   end
 
+  defp save(changeset, :invoice) do
+    Repo.transact(fn ->
+      with {:ok, saved} <- Repo.insert_or_update(changeset) do
+        DocumentCounter.sync_legacy(changeset.changes)
+        {:ok, saved}
+      end
+    end)
+  end
+
   defp save(changeset, _section), do: Repo.insert_or_update(changeset)
 
   @doc "`organization` with the installation's sign-in rules filled in, for the Security form."
@@ -305,11 +315,7 @@ defmodule QuantumBilling.Settings do
   The invoice number that would be issued next, e.g. `"INV-0001"`.
   """
   def next_invoice_number(%Organization{} = organization) do
-    Organization.document_number(
-      organization.invoice_prefix || "INV",
-      organization.invoice_next_number || 1,
-      organization.invoice_number_padding
-    )
+    preview_number(organization, "invoice")
   end
 
   @doc """
@@ -317,19 +323,11 @@ defmodule QuantumBilling.Settings do
   e.g. `"CN-0001"`. Notes use the invoice padding.
   """
   def next_note_number(%Organization{} = organization, "Credit") do
-    Organization.document_number(
-      organization.credit_note_prefix || "CN",
-      organization.credit_note_next_number || 1,
-      organization.invoice_number_padding
-    )
+    preview_number(organization, "credit")
   end
 
   def next_note_number(%Organization{} = organization, "Debit") do
-    Organization.document_number(
-      organization.debit_note_prefix || "DN",
-      organization.debit_note_next_number || 1,
-      organization.invoice_number_padding
-    )
+    preview_number(organization, "debit")
   end
 
   @doc """
@@ -337,10 +335,15 @@ defmodule QuantumBilling.Settings do
   the invoice padding.
   """
   def next_quotation_number(%Organization{} = organization) do
-    Organization.document_number(
-      organization.quotation_prefix || "QT",
-      organization.quotation_next_number || 1,
-      organization.invoice_number_padding
-    )
+    preview_number(organization, "quotation")
+  end
+
+  defp preview_number(organization, series) do
+    date = Compliance.local_date(Compliance.now(), organization.timezone || "UTC")
+
+    case DocumentCounter.preview(organization, series, date) do
+      {:ok, number} -> number
+      {:error, :invalid_document_number} -> "—"
+    end
   end
 end
