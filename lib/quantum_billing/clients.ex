@@ -144,14 +144,46 @@ defmodule QuantumBilling.Clients do
   defp search_where(query, blank) when blank in [nil, ""], do: query
 
   defp search_where(query, search) do
-    pattern = "%" <> String.trim(search) <> "%"
+    term = String.trim(search)
+    pattern = "%" <> term <> "%"
 
-    where(
-      query,
+    text =
+      dynamic(
+        [c],
+        ilike(c.name, ^pattern) or ilike(c.gstin, ^pattern) or ilike(c.email, ^pattern) or
+          ilike(c.tax_number, ^pattern) or ilike(c.phone, ^pattern)
+      )
+
+    where(query, ^phone_where(text, phone_digits(term)))
+  end
+
+  # A phone is saved as bare digits with its country code apart, so a number
+  # typed or pasted with spaces, dashes, brackets, a leading 0 or its country
+  # code still finds the client.
+  defp phone_where(text, nil), do: text
+
+  defp phone_where(text, {:international, digits}) do
+    dynamic([c], ^text or like(fragment("? || ?", c.phone_country_code, c.phone), ^"+#{digits}%"))
+  end
+
+  defp phone_where(text, {:local, digits}) do
+    dynamic(
       [c],
-      ilike(c.name, ^pattern) or ilike(c.gstin, ^pattern) or ilike(c.email, ^pattern) or
-        ilike(c.tax_number, ^pattern) or ilike(c.phone, ^pattern)
+      ^text or like(c.phone, ^"%#{digits}%") or
+        like(fragment("? || ?", c.phone_country_code, c.phone), ^"+#{digits}%")
     )
+  end
+
+  defp phone_digits(term) do
+    if term =~ ~r/\A\+?[\d\s().-]+\z/ do
+      digits = String.replace(term, ~r/\D/, "")
+
+      case {term, String.trim_leading(digits, "0")} do
+        {_term, ""} -> nil
+        {"+" <> _number, _local} -> {:international, digits}
+        {_term, local} -> {:local, local}
+      end
+    end
   end
 
   defp status_where(query, status) when status in [nil, "", "All Status"], do: query

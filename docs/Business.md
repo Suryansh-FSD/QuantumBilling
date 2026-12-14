@@ -156,6 +156,8 @@ Fields can be reordered at any time. A field's type can be changed freely until 
 
 Create a client at `/clients/new`, edit it from its detail page, and use `/clients` to search, filter, sort, and page through the directory.
 
+Search matches a client's name, GSTIN, email, tax number, or phone. A phone can be typed the way it was written down, with spaces, dashes, brackets, a leading 0, or its country code (`+91 98765 43210`, `09876543210`); a number starting with `+` matches only clients with that country code.
+
 A client stores:
 
 - Registration type: Registered Business, Composition Scheme, SEZ Unit, Unregistered, Overseas, or Consumer.

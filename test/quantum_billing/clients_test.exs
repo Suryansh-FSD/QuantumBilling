@@ -29,6 +29,8 @@ defmodule QuantumBilling.ClientsTest do
     )
   end
 
+  defp ids(%{rows: rows}), do: Enum.map(rows, & &1.id)
+
   describe "GSTIN requirement follows the client type" do
     test "a registered business must supply one" do
       assert {:error, changeset} =
@@ -277,6 +279,58 @@ defmodule QuantumBilling.ClientsTest do
 
       assert %{rows: [client]} = Clients.page(search: "9876543210")
       assert client.id == match.id
+    end
+
+    test "finds a phone typed with spaces, dashes, brackets, a leading 0 or its country code" do
+      {:ok, match} = Clients.create_client(attrs(%{"phone" => "98765 43210"}))
+      {:ok, _} = Clients.create_client(attrs(%{"name" => "Other", "phone" => "9123456789"}))
+
+      for search <- [
+            "98765 43210",
+            "98765-43210",
+            "(98765) 43210",
+            "09876543210",
+            "+91 98765 43210",
+            "+919876543210",
+            "+91-98765-43210",
+            "91 98765 43210",
+            "0091 98765 43210",
+            "43210"
+          ] do
+        assert [match.id] == ids(Clients.page(search: search)), "searching #{inspect(search)}"
+      end
+    end
+
+    test "a +code search matches only that country code" do
+      {:ok, india} = Clients.create_client(attrs(%{"phone" => "9876543210"}))
+
+      {:ok, uae} =
+        Clients.create_client(
+          attrs(%{
+            "name" => "Gulf Traders",
+            "phone_country_code" => "+971",
+            "phone" => "9876543210"
+          })
+        )
+
+      assert ids(Clients.page(search: "98765 43210")) |> Enum.sort() ==
+               Enum.sort([india.id, uae.id])
+
+      assert ids(Clients.page(search: "+91 98765 43210")) == [india.id]
+      assert ids(Clients.page(search: "+971 98765 43210")) == [uae.id]
+    end
+
+    test "a phone search keeps the other filters and text search still works" do
+      {:ok, kept} = Clients.create_client(attrs(%{"phone" => "9876543210"}))
+
+      {:ok, binned} =
+        Clients.create_client(attrs(%{"name" => "Binned Co", "phone" => "9876543210"}))
+
+      {:ok, _} = Clients.delete_client(binned)
+
+      assert ids(Clients.page(search: "98765 43210")) == [kept.id]
+      assert ids(Clients.page(search: "acme")) == [kept.id]
+      assert ids(Clients.page(search: "---")) == []
     end
   end
 
