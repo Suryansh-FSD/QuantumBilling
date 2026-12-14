@@ -319,8 +319,7 @@ defmodule QuantumBilling.Backup do
             &resync_sequence/1
           )
 
-          organization = QuantumBilling.Settings.get_organization()
-          rebuilt = DocumentCounter.restore_missing(data, organization)
+          rebuilt = DocumentCounter.restore_missing(data)
           Map.update!(counts, :document_counters, &(&1 + rebuilt))
         end,
         timeout: :infinity

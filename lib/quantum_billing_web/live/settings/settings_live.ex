@@ -1266,6 +1266,20 @@ defmodule QuantumBillingWeb.SettingsLive do
   # The settings as typed so far, for the live number preview.
   defp numbering(form), do: Ecto.Changeset.apply_changes(form.source)
 
+  @numbering_series [
+    {"invoice", :invoice_prefix},
+    {"credit note", :credit_note_prefix},
+    {"debit note", :debit_note_prefix},
+    {"quotation", :quotation_prefix}
+  ]
+
+  # The series whose prefix has no financial-year token, so never restart.
+  defp fixed_series(organization) do
+    for {label, field} <- @numbering_series,
+        not Settings.yearly_prefix?(Map.get(organization, field)),
+        do: label
+  end
+
   defp logo_upload(assigns) do
     ~H"""
     <form id="company-logo-upload" phx-change="validate_logo" aria-live="polite">
@@ -1625,25 +1639,25 @@ defmodule QuantumBillingWeb.SettingsLive do
           <div>
             <dt class="text-xs text-base-content/50">Invoice</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_invoice_number(numbering(@form))}
+              {Settings.numbering_preview(numbering(@form), "invoice")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Credit note</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_note_number(numbering(@form), "Credit")}
+              {Settings.numbering_preview(numbering(@form), "credit")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Debit note</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_note_number(numbering(@form), "Debit")}
+              {Settings.numbering_preview(numbering(@form), "debit")}
             </dd>
           </div>
           <div>
             <dt class="text-xs text-base-content/50">Quotation</dt>
             <dd class="font-semibold tracking-tight break-all">
-              {Settings.next_quotation_number(numbering(@form))}
+              {Settings.numbering_preview(numbering(@form), "quotation")}
             </dd>
           </div>
         </dl>
@@ -1655,6 +1669,20 @@ defmodule QuantumBillingWeb.SettingsLive do
           for 2025-26, <code>{"{YY}"}</code>
           for the document's two-digit year, or <code>{"{MM}"}</code>
           for its month. Only a financial-year token resets the series on 1 April.
+          With one, Next number is the next number in the current financial year.
+        </p>
+
+        <p
+          :if={fixed_series(numbering(@form)) != []}
+          id="settings-number-no-reset"
+          class="mt-2 flex items-start gap-1.5 text-xs text-base-content/70"
+        >
+          <.icon name="hero-exclamation-triangle" class="mt-px size-3.5 shrink-0 text-warning" />
+          <span>
+            {fixed_series(numbering(@form)) |> Enum.join(", ") |> String.capitalize()} numbers never restart. Add
+            <code>{"{FY}"}</code>
+            to a prefix to start a new series each 1 April.
+          </span>
         </p>
       </div>
 

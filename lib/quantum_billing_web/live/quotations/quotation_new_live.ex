@@ -291,7 +291,8 @@ defmodule QuantumBillingWeb.QuotationNewLive do
                   id="quotation-number"
                   class="flex h-9 items-center rounded-field border border-base-300 bg-base-200 px-3 text-sm font-medium"
                 >
-                  {@quotation.number || Settings.next_quotation_number(@organization)}
+                  {@quotation.number ||
+                    Settings.next_quotation_number(@organization, f[:quotation_date].value)}
                 </div>
 
                 <p class="mt-1 text-2xs text-base-content/45">

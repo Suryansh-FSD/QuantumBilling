@@ -4,8 +4,8 @@ defmodule QuantumBilling.Quotations do
 
   A quotation is priced and taxed exactly as an invoice (`Invoice.recalculate/1`
   over the same item changeset) and numbered from its own series
-  (`quotation_prefix`/`quotation_next_number`), taken in the same transaction
-  as the insert. Quotations live in their own table, so no tax figure, GST
+  (`quotation_prefix` and its `DocumentCounter` counter for the quotation
+  date's period), taken in the same transaction as the insert. Quotations live in their own table, so no tax figure, GST
   report or GSTR-1 ever reads them.
 
   Status moves Draft → Sent → Accepted or Declined. Expired is derived (see

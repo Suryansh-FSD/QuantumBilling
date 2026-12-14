@@ -27,19 +27,42 @@ defmodule QuantumBilling.Settings.DocumentCounter do
 
   @doc "The key for the document's financial year, or all for a fixed series."
   def period_key(prefix, %Date{} = date) do
-    if String.contains?(prefix, @year_tokens) do
+    if yearly?(prefix) do
       financial_period(date)
     else
       "all"
     end
   end
 
+  @doc "Why `prefix` can't number documents, or nil when it can."
+  def prefix_error(prefix) do
+    cond do
+      String.starts_with?(prefix, "{MM}") ->
+        "can't start with {MM}: GST numbers can't begin with 0, " <>
+          "so documents dated January to September would be refused"
+
+      valid_prefix?(prefix) ->
+        nil
+
+      true ->
+        "must use letters, numbers, -, /, or supported date tokens"
+    end
+  end
+
   def valid_prefix?(prefix) do
-    replaced = Regex.replace(@token_pattern, prefix, "1")
+    # {MM} stands in as 01, so a prefix that starts with it is refused.
+    replaced =
+      Regex.replace(@token_pattern, prefix, fn
+        "{MM}" -> "01"
+        _token -> "1"
+      end)
 
     Regex.match?(~r/\A[A-Za-z1-9][A-Za-z0-9\/-]*\z/, replaced) and
       (replaced != prefix or String.length(prefix) <= 12)
   end
+
+  @doc "Whether `prefix` starts a new series each financial year."
+  def yearly?(prefix), do: String.contains?(prefix, @year_tokens)
 
   defp financial_period(date) do
     {start, finish} = Compliance.financial_year(date)
@@ -63,6 +86,47 @@ defmodule QuantumBilling.Settings.DocumentCounter do
       end
 
     render(prefix, date, next, organization.invoice_number_padding)
+  end
+
+  @doc """
+  Renders the next number from `organization`'s own fields, without reading the
+  counters: the Settings preview, where the fields hold what the form shows.
+  """
+  def preview_settings(organization, series, date) do
+    {prefix, next, _field} = series_settings(organization, series)
+    render(prefix, date, next, organization.invoice_number_padding)
+  end
+
+  @doc """
+  `organization` with each financial-year series' next number read from the
+  counter for `date`'s financial year, so the Settings form shows and edits
+  that number. A fixed series keeps its own field, which mirrors its
+  all-period counter.
+  """
+  def current_numbers(%Organization{} = organization, %Date{} = date) do
+    yearly =
+      for {series, {prefix_field, next_field, default}} <- @settings,
+          period = period_key(Map.get(organization, prefix_field) || default, date),
+          period != "all",
+          do: {series, period, next_field}
+
+    if yearly == [] do
+      organization
+    else
+      periods = yearly |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+
+      saved =
+        from(counter in __MODULE__,
+          where: counter.period_key in ^periods,
+          select: {{counter.series, counter.period_key}, counter.next_number}
+        )
+        |> Repo.all()
+        |> Map.new()
+
+      Enum.reduce(yearly, organization, fn {series, period, field}, organization ->
+        Map.put(organization, field, Map.get(saved, {series, period}, 1))
+      end)
+    end
   end
 
   @doc "Reserves a number while the caller holds the organization lock."
@@ -91,14 +155,41 @@ defmodule QuantumBilling.Settings.DocumentCounter do
     end
   end
 
-  @doc "Keeps legacy settings edits and their all-period counters in the same transaction."
-  def sync_legacy(changes) do
-    rows =
-      for {series, {_prefix, field, _default}} <- @settings,
-          {:ok, next} <- [Map.fetch(changes, field)] do
-        %{series: series, period_key: "all", next_number: next}
-      end
+  @doc """
+  Decides which counters a Settings save sets, on today's `date`. Returns the
+  changeset to save and the counter rows for `put_counters/1`.
 
+  A series' next number is applied when its field changed, or when its prefix
+  moved between a fixed and a financial-year series, because the preview then
+  showed the field's number under the new prefix. A fixed prefix sets the
+  all-period counter and its organization field. A financial-year prefix sets
+  `date`'s financial-year counter and leaves the organization field, which
+  mirrors the all-period counter, as it was.
+  """
+  def settle(%Ecto.Changeset{} = changeset, %Date{} = date) do
+    Enum.reduce(@settings, {changeset, []}, fn
+      {series, {prefix_field, next_field, default}}, {changeset, rows} ->
+        was = period_key(Map.get(changeset.data, prefix_field) || default, date)
+        period = period_key(get_field(changeset, prefix_field) || default, date)
+        kind_changed? = was == "all" != (period == "all")
+
+        if changed?(changeset, next_field) or kind_changed? do
+          next = get_field(changeset, next_field)
+
+          changeset =
+            if period == "all",
+              do: force_change(changeset, next_field, next),
+              else: delete_change(changeset, next_field)
+
+          {changeset, [%{series: series, period_key: period, next_number: next} | rows]}
+        else
+          {changeset, rows}
+        end
+    end)
+  end
+
+  @doc "Sets the counters `settle/2` chose, in the caller's transaction."
+  def put_counters(rows) do
     Repo.insert_all(__MODULE__, rows,
       on_conflict: {:replace, [:next_number]},
       conflict_target: [:series, :period_key]
@@ -143,8 +234,16 @@ defmodule QuantumBilling.Settings.DocumentCounter do
     {Map.get(organization, prefix) || default, Map.get(organization, field) || 1, field}
   end
 
-  @doc "Rebuilds missing counters from restored documents without lowering saved counters."
-  def restore_missing(data, organization) do
+  @doc """
+  Rebuilds the financial-year counters a restored file doesn't carry, from its
+  documents' numbers, without lowering a restored counter.
+
+  Fixed series are left alone. With no all-period row, `issue/3` starts from
+  the restored organization field, as a restore did before counters existed.
+  A fixed series' numbers can't be used: one whose prefix changed, or an older
+  note numbered from its invoice, ends in digits that aren't its counter.
+  """
+  def restore_missing(data) do
     documents = [
       {"invoice", "invoice_number", data["invoices"] || []},
       {"quotation", "number", data["quotations"] || []},
@@ -157,8 +256,9 @@ defmodule QuantumBilling.Settings.DocumentCounter do
     counters =
       for {series, field, rows} <- documents,
           row <- rows,
+          period = row["numbering_period"],
+          period not in [nil, "all"],
           [number] <- [Regex.run(~r/\d+\z/, row[field] || "")],
-          period = row["numbering_period"] || "all",
           reduce: %{} do
         acc ->
           Map.update(
@@ -170,26 +270,15 @@ defmodule QuantumBilling.Settings.DocumentCounter do
       end
 
     rows =
-      Enum.map(counters, fn {{series, period}, next} ->
-        {_prefix, legacy_next, _field} = series_settings(organization, series)
-        next = if period == "all", do: max(next, legacy_next), else: next
-        %{series: series, period_key: period, next_number: next}
-      end)
+      for {{series, period}, next} <- counters,
+          do: %{series: series, period_key: period, next_number: next}
 
-    {count, missing} =
+    {count, _} =
       Repo.insert_all(__MODULE__, rows,
         on_conflict: :nothing,
-        conflict_target: [:series, :period_key],
-        returning: [:series, :period_key, :next_number]
+        conflict_target: [:series, :period_key]
       )
 
-    legacy =
-      for %{series: series, period_key: "all", next_number: next} <- missing || [], into: %{} do
-        {_prefix, _legacy_next, field} = series_settings(organization, series)
-        {field, next}
-      end
-
-    if map_size(legacy) > 0, do: organization |> change(legacy) |> Repo.insert_or_update!()
     count
   end
 

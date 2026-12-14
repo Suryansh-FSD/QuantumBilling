@@ -327,6 +327,40 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert organization.debit_note_next_number == 3
     end
 
+    test "the invoice panel warns while a series never restarts", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/invoice")
+
+      assert has_element?(view, "#settings-number-no-reset")
+
+      yearly = %{
+        "invoice_prefix" => "INV/{FY}/",
+        "credit_note_prefix" => "CN/{FY}/",
+        "debit_note_prefix" => "DN/{FY}/",
+        "quotation_prefix" => "QT/{FY}/"
+      }
+
+      view |> form("#settings-form", %{"organization" => yearly}) |> render_change()
+      refute has_element?(view, "#settings-number-no-reset")
+
+      view
+      |> form("#settings-form", %{"organization" => %{yearly | "debit_note_prefix" => "DN"}})
+      |> render_change()
+
+      assert view |> element("#settings-number-no-reset") |> render() =~ "Debit note numbers"
+    end
+
+    test "the invoice panel refuses a prefix that starts with the month", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/invoice")
+
+      html =
+        view
+        |> form("#settings-form", %{"organization" => %{"invoice_prefix" => "{MM}/INV/"}})
+        |> render_submit()
+
+      assert html =~ "start with {MM}"
+      assert Settings.get_organization().invoice_prefix == "INV"
+    end
+
     test "the invoice panel refuses numbers longer than GST allows", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/settings/invoice")
 

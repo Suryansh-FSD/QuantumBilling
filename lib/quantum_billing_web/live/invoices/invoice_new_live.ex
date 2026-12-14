@@ -503,8 +503,12 @@ defmodule QuantumBillingWeb.InvoiceNewLive do
                   Invoice No.<span class="ml-0.5 text-error">*</span>
                 </span>
 
-                <div class="flex h-9 items-center rounded-field border border-base-300 bg-base-200 px-3 text-sm font-medium">
-                  {@invoice.invoice_number || Settings.next_invoice_number(@organization)}
+                <div
+                  id="invoice-number"
+                  class="flex h-9 items-center rounded-field border border-base-300 bg-base-200 px-3 text-sm font-medium"
+                >
+                  {@invoice.invoice_number ||
+                    Settings.next_invoice_number(@organization, f[:invoice_date].value)}
                 </div>
 
                 <p class="mt-1 text-2xs text-base-content/45">

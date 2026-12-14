@@ -106,6 +106,8 @@ defmodule QuantumBilling.CreditNotes do
     |> Multi.insert(:note, fn %{organization: org, invoice: locked, creditable: creditable} ->
       current = locked || invoice
       date = Compliance.local_date(Compliance.now(), org.timezone)
+      # An unknown type takes a credit number; the changeset then refuses it,
+      # and the rollback returns the number.
       series = if note_type == "Debit", do: "debit", else: "credit"
       note = %CreditNote{tax_regime: current.tax_regime || "gst"}
 
@@ -325,8 +327,6 @@ defmodule QuantumBilling.CreditNotes do
     do: "E-Invoice Generated"
 
   defp reopened_status(_invoice), do: "Draft"
-
-  # An unknown type still takes a number, and the changeset then refuses it.
 
   # A note on a GST reverse-charge invoice follows the invoice: it charges no
   # tax, and records its share of the recipient's tax by its taxable value.

@@ -471,9 +471,10 @@ defmodule QuantumBilling.Settings.Organization do
       changeset
       |> validate_required([prefix, next])
       |> validate_change(prefix, fn field, value ->
-        if QuantumBilling.Settings.DocumentCounter.valid_prefix?(value),
-          do: [],
-          else: [{field, "must use letters, numbers, -, /, or supported date tokens"}]
+        case QuantumBilling.Settings.DocumentCounter.prefix_error(value) do
+          nil -> []
+          message -> [{field, message}]
+        end
       end)
       |> validate_number(next, greater_than: 0)
       |> validate_series_length(prefix, next)

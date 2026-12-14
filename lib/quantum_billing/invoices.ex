@@ -2,8 +2,9 @@ defmodule QuantumBilling.Invoices do
   @moduledoc """
   GST invoices.
 
-  Numbers are taken from `invoice_next_number` in the same transaction as the
-  insert, so the series has no duplicates. Deleting moves an invoice to the
+  Numbers are taken from the invoice series' counter for the invoice date's
+  period (`DocumentCounter`) in the same transaction as the insert, so the
+  series has no duplicates. Deleting moves an invoice to the
   Bin; every read goes through `Invoice.kept/1`, so binned invoices are hidden.
   """
 

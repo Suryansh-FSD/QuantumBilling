@@ -115,6 +115,29 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
       assert html =~ "Assigned on save"
     end
 
+    test "previews the number in the invoice date's financial year", %{conn: conn} do
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"invoice_prefix" => "INV/{FY}/"},
+          :invoice
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      view
+      |> form("#invoice-form", %{"invoice" => %{"invoice_date" => "2026-03-31"}})
+      |> render_change()
+
+      assert view |> element("#invoice-number") |> render() =~ "INV/25-26/0001"
+
+      view
+      |> form("#invoice-form", %{"invoice" => %{"invoice_date" => "2026-04-01"}})
+      |> render_change()
+
+      assert view |> element("#invoice-number") |> render() =~ "INV/26-27/0001"
+    end
+
     test "shows the company details from Settings", %{conn: conn} do
       {:ok, _view, html} = live(conn, ~p"/invoices/new")
 

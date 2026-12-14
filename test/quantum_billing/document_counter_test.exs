@@ -6,6 +6,7 @@ defmodule QuantumBilling.DocumentCounterTest do
   alias QuantumBilling.Clients.Client
   alias QuantumBilling.Compliance.GSTNExporter
   alias QuantumBilling.CreditNotes
+  alias QuantumBilling.CreditNotes.CreditNote
   alias QuantumBilling.Invoices
   alias QuantumBilling.Quotations
   alias QuantumBilling.Settings
@@ -202,6 +203,169 @@ defmodule QuantumBilling.DocumentCounterTest do
              Quotations.update_quotation(nil, quote, %{"quotation_date" => "2026-03-31"})
 
     assert {_, _} = changeset.errors[:quotation_date]
+  end
+
+  test "refuses a prefix that starts with the month" do
+    assert {:error, changeset} =
+             Settings.update_section(
+               Settings.ensure_organization(),
+               %{"invoice_prefix" => "{MM}/INV/"},
+               :invoice
+             )
+
+    assert {message, _} = changeset.errors[:invoice_prefix]
+    assert message =~ "can't start with {MM}"
+    assert Settings.get_organization().invoice_prefix == "INV"
+
+    assert DocumentCounter.valid_prefix?("INV/{MM}/")
+    assert DocumentCounter.valid_prefix?("{YY}{MM}/")
+    refute DocumentCounter.valid_prefix?("{MM}{YY}/")
+  end
+
+  test "restoring an older backup keeps each fixed series' own next number" do
+    assert {:ok, _} =
+             Settings.update_section(
+               Settings.ensure_organization(),
+               %{"invoice_prefix" => "OLD", "invoice_next_number" => "500"},
+               :invoice
+             )
+
+    assert {:ok, %{invoice_number: "OLD-0500"}} =
+             Invoices.create_invoice(invoice_attrs("2026-04-01"))
+
+    assert {:ok, _} =
+             Settings.update_section(
+               Settings.get_organization(),
+               %{"invoice_prefix" => "NEW", "invoice_next_number" => "11"},
+               :invoice
+             )
+
+    client = Repo.insert!(%Client{name: "Example Buyer"})
+
+    assert {:ok, invoice} =
+             Invoices.create_invoice(Map.put(invoice_attrs("2026-04-01"), "client_id", client.id))
+
+    assert invoice.invoice_number == "NEW-0011"
+
+    # A note numbered from its invoice, as notes were before their own series.
+    assert {:ok, note} =
+             CreditNotes.create_credit_note_for_invoice(invoice, %{
+               "note_type" => "Credit",
+               "grand_total" => "10"
+             })
+
+    assert note.note_number == "CN-0001"
+
+    Repo.update_all(from(n in CreditNote, where: n.id == ^note.id),
+      set: [note_number: "CN-INV-0001-5762", numbering_period: nil]
+    )
+
+    assert {:ok, _counts} = Backup.restore_json(as_v34(Backup.export_json()))
+    assert Settings.get_organization().invoice_next_number == 12
+
+    assert {:ok, %{invoice_number: "NEW-0012"}} =
+             Invoices.create_invoice(invoice_attrs("2026-04-02"))
+
+    assert {:ok, %{note_number: "CN-0002"}} =
+             CreditNotes.create_credit_note_for_invoice(Repo.reload!(invoice), %{
+               "note_type" => "Credit",
+               "grand_total" => "10"
+             })
+  end
+
+  test "Next number for a financial-year prefix is this year's next number" do
+    freeze_clock(~U[2026-12-14 06:00:00Z])
+    org = Settings.ensure_organization()
+    attrs = %{"invoice_prefix" => "INV/{FY}/", "invoice_next_number" => "51"}
+
+    preview =
+      org
+      |> Settings.change_organization(attrs, :invoice)
+      |> Ecto.Changeset.apply_changes()
+      |> Settings.numbering_preview("invoice")
+
+    assert preview == "INV/26-27/0051"
+    assert {:ok, saved} = Settings.update_section(org, attrs, :invoice)
+    assert saved.invoice_next_number == 1
+
+    assert {:ok, %{invoice_number: "INV/26-27/0051"}} =
+             Invoices.create_invoice(invoice_attrs("2026-12-01"))
+
+    assert {:ok, %{invoice_number: "INV/25-26/0001"}} =
+             Invoices.create_invoice(invoice_attrs("2026-03-31"))
+
+    org = Settings.get_organization()
+    assert org.invoice_next_number == 1
+    assert form_next(org, :invoice_next_number) == 52
+    assert Settings.next_invoice_number(org) == "INV/26-27/0052"
+    assert Settings.next_invoice_number(org, "2026-03-31") == "INV/25-26/0002"
+    assert Settings.next_invoice_number(org, ~D[2027-04-01]) == "INV/27-28/0001"
+    assert Settings.next_invoice_number(org, "not a date") == "INV/26-27/0052"
+
+    # Saving another section's or field's edit leaves the counter alone.
+    assert {:ok, _} = Settings.update_section(org, %{"invoice_number_padding" => "5"}, :invoice)
+    assert form_next(Settings.get_organization(), :invoice_next_number) == 52
+  end
+
+  test "switching between fixed and financial-year prefixes keeps the previewed number" do
+    freeze_clock(~U[2026-12-14 06:00:00Z])
+
+    assert {:ok, org} =
+             Settings.update_section(
+               Settings.ensure_organization(),
+               %{"quotation_prefix" => "QT", "quotation_next_number" => "42"},
+               :invoice
+             )
+
+    switch = fn org, prefix ->
+      changeset = Settings.change_organization(org, %{"quotation_prefix" => prefix}, :invoice)
+
+      preview =
+        changeset |> Ecto.Changeset.apply_changes() |> Settings.numbering_preview("quotation")
+
+      assert {:ok, org} = Settings.update_section(org, %{"quotation_prefix" => prefix}, :invoice)
+      {preview, org}
+    end
+
+    assert {"QT/26-27/0042", org} = switch.(org, "QT/{FY}/")
+    assert Settings.next_quotation_number(org, "2026-12-01") == "QT/26-27/0042"
+    assert org.quotation_next_number == 42
+
+    assert {"QT-0042", org} = switch.(org, "QT")
+    assert Settings.next_quotation_number(org) == "QT-0042"
+    assert org.quotation_next_number == 42
+  end
+
+  defp form_next(org, field) do
+    org
+    |> Settings.change_organization(%{}, :invoice)
+    |> Ecto.Changeset.get_field(field)
+  end
+
+  defp freeze_clock(now) do
+    previous = Application.fetch_env(:quantum_billing, :compliance_clock)
+    Application.put_env(:quantum_billing, :compliance_clock, fn -> now end)
+
+    on_exit(fn ->
+      case previous do
+        {:ok, clock} -> Application.put_env(:quantum_billing, :compliance_clock, clock)
+        :error -> Application.delete_env(:quantum_billing, :compliance_clock)
+      end
+    end)
+  end
+
+  # The file a 3.4 release wrote: no counters and no numbering periods.
+  defp as_v34(json) do
+    strip = fn rows -> Enum.map(rows, &Map.delete(&1, "numbering_period")) end
+
+    json
+    |> Jason.decode!()
+    |> Map.delete("document_counters")
+    |> Map.put("version", "3.4")
+    |> Map.update("invoices", [], strip)
+    |> Map.update("quotations", [], strip)
+    |> Map.update("credit_notes", [], strip)
+    |> Jason.encode!()
   end
 
   defp invoice_attrs(date) do
