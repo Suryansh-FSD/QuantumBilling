@@ -246,7 +246,7 @@ For example, 2.5 units at AED 99.99 produce AED 249.98. At 5%, VAT is AED 12.50 
 
 Totals are saved with the invoice rather than reconstructed whenever it is viewed. Changing calculation code later therefore does not silently recalculate every old document.
 
-Exchange rate, export type, and LUT fields exist in the model too. Each invoice is billed and totalled in its own currency; nothing converts between currencies, and reports add amounts as stored. These fields do not establish a complete foreign-exchange ledger or all export tax treatments.
+Exchange rate, export type, and LUT fields exist in the model too. Each invoice is billed and totalled in its own currency, and reports add amounts as stored; the one conversion is an export's lines in the GSTR-1 export (section 12). These fields do not establish a complete foreign-exchange ledger or all export tax treatments.
 
 ### Status and document actions
 
@@ -426,12 +426,13 @@ GSTR-1 export is not available to a VAT business, and there is no VAT return exp
 
 - **Table 4 (B2B):** invoices to registered buyers, by GSTIN, with the reverse-charge flag taken from the invoice.
 - **Table 5 (B2CL):** inter-state invoices to unregistered buyers above ₹1,00,000, or above ₹2,50,000 for invoices dated before 1 August 2024.
+- **Table 6A (EXP):** exports, meaning an invoice with export type `EXPORT_WITH_PAY` or `EXPORT_WITHOUT_PAY`, or the form's "Export Invoice", to a buyer with no GSTIN. A buyer with a GSTIN is in India, so that invoice stays in Table 4. The API's export type says WPAY (IGST paid) or WOPAY (under a LUT or bond); the form's "Export Invoice" is WPAY if it charges IGST and WOPAY if not. A foreign-currency export is converted to rupees at its own exchange rate, line by line, with the rounding on its largest line so the lines add up to its converted totals.
 - **Table 7 (B2CS):** all other consumer sales, by place of supply, rate and supply type.
-- **Table 9B:** credit and debit notes, by note date. Notes on Table 4 invoices go in CDNR, and notes on Table 5 invoices go in CDNUR. Notes on Table 7 sales have no row of their own; they are netted into Table 7.
-- **Table 12 (HSN):** by HSN/SAC code and rate, reported separately for B2B and B2C, with IGST, CGST and SGST. It is net of notes, and services (SAC codes starting 99) report no quantity.
+- **Table 9B:** credit and debit notes, by note date. Notes on Table 4 invoices go in CDNR. Notes on Table 5 invoices go in CDNUR as B2CL, and notes on exports go there as EXPWP or EXPWOP, converted at their invoice's exchange rate. Notes on Table 7 sales have no row of their own; they are netted into Table 7.
+- **Table 12 (HSN):** by HSN/SAC code and rate, reported separately for B2B and B2C (exports under B2C), with IGST, CGST and SGST. It is net of notes, and services (SAC codes starting 99) report no quantity.
 - **Table 13:** the document number ranges used in the month, by series. Cancelled and binned invoices are counted as cancelled.
 
-A note stores only its totals, so its rates and HSN codes are taken from its invoice and scaled to the note's taxable value and tax. Every table is built from the same line amounts, so Table 12 adds up to Tables 4, 5, 7 and 9B. Within each buyer category, Table 12 groups goods by HSN, tax rate, and unit quantity code. Services use NA and report zero quantity. Cess is always zero. The export leaves Cancelled and binned invoices out of the supplies, but includes Draft invoices because they already hold a number. A line with no HSN/SAC code is reported under 998311. Review the file with the responsible accountant before submission. Downloading it neither submits a return nor records a filing acknowledgement.
+A note stores only its totals, so its rates and HSN codes are taken from its invoice and scaled to the note's taxable value and tax. Every table is built from the same line amounts, so Table 12 adds up to Tables 4, 5, 6A, 7 and 9B. Within each buyer category, Table 12 groups goods by HSN, tax rate, and unit quantity code. Services use NA and report zero quantity. Cess is always zero. The export leaves Cancelled and binned invoices out of the supplies, but includes Draft invoices because they already hold a number. A line with no HSN/SAC code is reported under 998311. The export is refused, naming each document and what to correct, when an export in the period would be filed wrong: it charges CGST or SGST, it is marked as without payment but charges IGST, or it is in a foreign currency with no exchange rate or the default rate of 1. A note on such an export, or a taxed note on an export that charged no tax, is refused the same way. A VAT invoice is never an export here. Review the file with the responsible accountant before submission. Downloading it neither submits a return nor records a filing acknowledgement.
 
 ## 13. Compliance calendar and HSN/SAC reference
 

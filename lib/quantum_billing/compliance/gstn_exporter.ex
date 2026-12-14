@@ -7,7 +7,8 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
     * 4 (`b2b`): registered buyers, by GSTIN.
     * 5 (`b2cl`): inter-state consumer invoices above the B2CL limit, by place
       of supply. The limit is ₹1,00,000 from August 2024 and ₹2,50,000 before.
-    * 6A (`exp`): exports grouped by payment of tax.
+    * 6A (`exp`): exports to buyers outside India, as WPAY (IGST paid) or
+      WOPAY (under a LUT or bond), converted to rupees at their exchange rate.
     * 7 (`b2cs`): every other consumer sale, by place of supply, rate and
       supply type, net of the notes raised against those sales.
     * 9B (`cdnr`, `cdnur`): notes against registered, large consumer and export invoices.
@@ -21,6 +22,10 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
 
   Only documents issued under GST are reported. Cancelled and binned GST
   invoices are left out of the supplies, but still count in Table 13.
+
+  An export that can't be reported as it stands (CGST/SGST charged, IGST on
+  one marked as without payment, no exchange rate, or a note whose tax its
+  invoice can't carry) refuses the return, naming each document and why.
   """
 
   import Ecto.Query, warn: false
@@ -41,6 +46,7 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
 
   @fallback_hsn "998311"
   @amounts [:taxable, :cgst, :sgst, :igst]
+  @export_types ["EXPORT_WITH_PAY", "EXPORT_WITHOUT_PAY"]
   @stream_rows 500
 
   @doc "Validates a `MMYYYY` return period: `{:ok, period}` or `{:error, message}`."
@@ -74,86 +80,44 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
 
   @doc """
   Builds the GSTR-1 structure for `period` (`"MMYYYY"`): `{:ok, map}` or `{:error, message}`.
-  A VAT business files no GSTR-1, so it gets the reason instead.
+  A VAT business files no GSTR-1, so it gets the reason instead. So does a
+  period with an export that can't be reported as it stands, with what to correct.
   """
   def generate_gstr1_json(period) do
-    with :ok <- gst_business(),
-         {:ok, %{month: month, year: year}} <- validate_period(period),
-         :ok <- validate_exports(Date.new!(year, month, 1)) do
-      build_gstr1_json(period)
-    end
-  end
-
-  defp validate_exports(from) do
-    to = Date.end_of_month(from)
-
-    noted =
-      from n in CreditNote,
-        where: n.note_date >= ^from and n.note_date <= ^to and n.status != "Cancelled",
-        select: n.invoice_id
-
-    invoices =
-      Repo.all(
-        from i in Invoice.kept(),
-          where:
-            i.export_type in ["EXPORT_WITH_PAY", "EXPORT_WITHOUT_PAY"] or
-              i.invoice_type == "Export Invoice",
-          where: i.status != "Cancelled",
-          where: (i.invoice_date >= ^from and i.invoice_date <= ^to) or i.id in subquery(noted),
-          preload: [:items]
-      )
-
-    invalid =
-      Enum.filter(invoices, fn i ->
-        rate = i.exchange_rate
-
-        head(i, :cgst) != 0 or head(i, :sgst) != 0 or
-          (i.export_type == "EXPORT_WITHOUT_PAY" and head(i, :igst) != 0) or
-          (i.currency not in [nil, "INR"] and
-             (is_nil(rate) or Decimal.compare(rate, 0) != :gt or Decimal.equal?(rate, 1)))
-      end)
-
-    invalid = Enum.uniq_by(invalid, & &1.id)
-
-    if invalid == [],
-      do: :ok,
-      else:
-        {:error,
-         "Correct export tax heads, exchange rate or converted total reconciliation before filing: " <>
-           Enum.map_join(invalid, ", ", & &1.invoice_number)}
-  end
-
-  defp build_gstr1_json(period) do
     with :ok <- gst_business(),
          {:ok, %{period: period, month: month, year: year}} <- validate_period(period) do
       from = Date.new!(year, month, 1)
       to = Date.end_of_month(from)
+      notes = credit_notes_for(from, to)
 
-      organization = Settings.get_organization()
-      gstin = presence(organization.gstin) || "URP"
-
-      # B2CS and HSN are net of the notes, so the notes go in before either is finished.
-      sections =
-        from
-        |> credit_notes_for(to)
-        |> Enum.reduce(accumulate(from, to), &absorb_note/2)
-
-      {:ok,
-       %{
-         "gstin" => gstin,
-         "fp" => period,
-         "version" => "GSTR1_v3.1",
-         "hash" => "hash",
-         "b2b" => finish_by(sections.b2b, "ctin"),
-         "b2cl" => finish_by(sections.b2cl, "pos"),
-         "b2cs" => finish_b2cs(sections.b2cs),
-         "exp" => finish_by(sections.exp, "exp_typ"),
-         "cdnr" => finish_by(sections.cdnr, "ctin", "nt"),
-         "cdnur" => Enum.reverse(sections.cdnur),
-         "hsn" => finish_hsn(sections.hsn),
-         "doc_issue" => doc_issue(from, to)
-       }}
+      case export_problems(from, to, notes) do
+        [] -> {:ok, build_gstr1_json(period, from, to, notes)}
+        problems -> {:error, export_problems_message(problems)}
+      end
     end
+  end
+
+  defp build_gstr1_json(period, from, to, notes) do
+    organization = Settings.get_organization()
+    gstin = presence(organization.gstin) || "URP"
+
+    # B2CS and HSN are net of the notes, so the notes go in before either is finished.
+    sections = Enum.reduce(notes, accumulate(from, to), &absorb_note/2)
+
+    %{
+      "gstin" => gstin,
+      "fp" => period,
+      "version" => "GSTR1_v3.1",
+      "hash" => "hash",
+      "b2b" => finish_by(sections.b2b, "ctin"),
+      "b2cl" => finish_by(sections.b2cl, "pos"),
+      "b2cs" => finish_b2cs(sections.b2cs),
+      "exp" => finish_by(sections.exp, "exp_typ"),
+      "cdnr" => finish_by(sections.cdnr, "ctin", "nt"),
+      "cdnur" => Enum.reverse(sections.cdnur),
+      "hsn" => finish_hsn(sections.hsn),
+      "doc_issue" => doc_issue(from, to)
+    }
   end
 
   # GST invoices dated in the period. Drafts count: they hold a number in the series.
@@ -240,7 +204,7 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
   # Exactly one of b2b, b2cl, exp and b2cs takes the invoice; its lines always feed the HSN summary.
   defp absorb(%Invoice{} = invoice, sections) do
     section = section(invoice)
-    lines = invoice |> lines() |> export_lines(invoice, section)
+    lines = invoice |> lines() |> reported(invoice, section)
     sections = %{sections | hsn: absorb_hsn(lines, section == :b2b, sections.hsn, 1)}
 
     case section do
@@ -251,65 +215,161 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
     end
   end
 
+  # Table 6A's items carry no number or detail wrapper, unlike 4, 5 and 9B's.
   defp absorb_exp(invoice, lines, groups) do
     entry = %{
       "inum" => invoice.invoice_number,
       "idt" => format_date(invoice.invoice_date),
-      "val" => rupees(export_amount(invoice.grand_total, invoice)),
+      "val" => rupees(in_rupees(invoice.grand_total, invoice)),
       "itms" => Enum.map(rate_lines(lines, :igst_only), & &1["itm_det"])
     }
 
-    type = if invoice.export_type == "EXPORT_WITH_PAY", do: "WPAY", else: "WOPAY"
+    type = if export_kind(invoice) == :wpay, do: "WPAY", else: "WOPAY"
     Map.update(groups, type, [entry], &[entry | &1])
   end
 
-  defp export_lines(lines, invoice, section, target_total \\ nil)
+  # ── Exports (Table 6A) ────────────────────────────────────────────────────
 
-  defp export_lines([], _invoice, :exp, _target_total), do: []
+  # A supply to a buyer outside India: the API's export type, or the form's
+  # "Export Invoice". A buyer with a GSTIN is in India (an SEZ unit, say), so
+  # its invoice stays in Table 4 as before.
+  defp export_invoice?(%Invoice{} = invoice) do
+    (invoice.export_type in @export_types or invoice.invoice_type == "Export Invoice") and
+      presence(invoice.client_gstin) == nil
+  end
 
-  defp export_lines(lines, invoice, :exp, target_total) do
+  # WPAY when IGST is paid on the export, WOPAY under a LUT or bond. The API
+  # says which; the form's "Export Invoice" does not, so its tax decides.
+  defp export_kind(%Invoice{export_type: "EXPORT_WITH_PAY"}), do: :wpay
+  defp export_kind(%Invoice{export_type: "EXPORT_WITHOUT_PAY"}), do: :wopay
+
+  defp export_kind(%Invoice{} = invoice),
+    do: if(head(invoice, :igst) > 0, do: :wpay, else: :wopay)
+
+  # The lines a table reports. Only an export can be in a foreign currency
+  # here: the checks before the return refuse one without a usable rate.
+  defp reported(lines, invoice, :exp), do: lines_in_rupees(lines, invoice)
+  defp reported(lines, _invoice, _section), do: lines
+
+  # GSTR-1 is in rupees. Each line is converted at the document's exchange
+  # rate, and each head's rounding goes on its largest line, so the lines add
+  # up to the document's own converted totals. Nothing else is folded in.
+  defp lines_in_rupees(lines, %Invoice{currency: currency}) when currency in [nil, "INR"],
+    do: lines
+
+  defp lines_in_rupees(lines, %Invoice{} = invoice) do
+    totals = sum_amounts(lines)
+
     converted =
       Enum.map(lines, fn line ->
-        Enum.reduce(@amounts, line, fn key, acc ->
-          Map.update!(acc, key, &export_amount(&1, invoice))
+        Enum.reduce(@amounts, line, fn key, line ->
+          Map.update!(line, key, &in_rupees(&1, invoice))
         end)
       end)
 
-    target =
-      target_total ||
-        export_amount(invoice.grand_total, invoice) - export_amount(invoice.round_off, invoice)
-
-    totals = sum_amounts(converted)
-    diff = target - (totals.taxable + totals.cgst + totals.sgst + totals.igst)
-    adjust_last_line(converted, diff)
-  end
-
-  defp export_lines(lines, _invoice, _section, _target_total), do: lines
-
-  defp adjust_last_line(lines, 0), do: lines
-
-  defp adjust_last_line(lines, diff) do
-    List.update_at(lines, -1, fn line ->
-      Map.update!(line, :taxable, &(&1 + diff))
+    Enum.reduce(@amounts, converted, fn key, converted ->
+      settle_largest(converted, key, in_rupees(Map.fetch!(totals, key), invoice))
     end)
   end
 
-  defp export_invoice?(%Invoice{export_type: export_type, invoice_type: invoice_type}) do
-    export_type in ["EXPORT_WITH_PAY", "EXPORT_WITHOUT_PAY"] or invoice_type == "Export Invoice"
+  defp in_rupees(nil, _invoice), do: 0
+  defp in_rupees(amount, %Invoice{currency: currency}) when currency in [nil, "INR"], do: amount
+
+  defp in_rupees(amount, %Invoice{exchange_rate: rate}) do
+    amount |> Decimal.new() |> Decimal.mult(rate) |> Decimal.round(0) |> Decimal.to_integer()
   end
 
-  defp export_amount(nil, _invoice), do: 0
+  # Puts a rounding difference on the line with the most of `key`, where it
+  # weighs least and cannot turn a line negative.
+  defp settle_largest(lines, key, total) do
+    case total - Enum.sum_by(lines, &Map.fetch!(&1, key)) do
+      0 ->
+        lines
 
-  defp export_amount(amount, %Invoice{currency: currency}) when currency in [nil, "INR"],
-    do: amount
+      diff ->
+        {_line, index} =
+          lines
+          |> Enum.with_index()
+          |> Enum.max_by(fn {line, _index} -> abs(Map.fetch!(line, key)) end)
 
-  defp export_amount(amount, %Invoice{} = invoice) do
-    amount
-    |> Decimal.new()
-    |> Decimal.mult(invoice.exchange_rate)
-    |> Decimal.round(0)
-    |> Decimal.to_integer()
+        List.update_at(lines, index, &Map.update!(&1, key, fn amount -> amount + diff end))
+    end
   end
+
+  # Every export in the period that would be filed wrong, with why. Notes are
+  # checked against their invoice, which may be older or since cancelled.
+  defp export_problems(from, to, notes) do
+    invoices =
+      Invoice.kept()
+      |> gst_invoices_in_period(from, to)
+      |> where([i], i.status != "Cancelled")
+      |> where([i], i.export_type in @export_types or i.invoice_type == "Export Invoice")
+      |> order_by([i], asc: i.invoice_date, asc: i.id)
+      |> Repo.all()
+      |> Enum.filter(&export_invoice?/1)
+
+    invoice_problems =
+      for invoice <- invoices,
+          reason <- export_invoice_problems(invoice),
+          do: {invoice.invoice_number, reason}
+
+    note_problems =
+      for %CreditNote{invoice: invoice} = note <- notes,
+          export_invoice?(invoice),
+          reason <- export_note_problems(note),
+          do: {"#{note_type_name(note)} #{note.note_number}", reason}
+
+    invoice_problems ++ note_problems
+  end
+
+  defp export_invoice_problems(%Invoice{} = invoice) do
+    tax_problems = [
+      if(head(invoice, :cgst) + head(invoice, :sgst) != 0,
+        do: "charges CGST/SGST, but an export carries IGST alone"
+      ),
+      if(export_kind(invoice) == :wopay and head(invoice, :igst) != 0,
+        do: "is marked as an export without payment of tax (LUT or bond), but charges IGST"
+      )
+    ]
+
+    Enum.reject([rate_problem(invoice) | tax_problems], &is_nil/1)
+  end
+
+  # A note is filed in its invoice's table, at its invoice's rate, with its tax
+  # split as its invoice's was. Tax on a note against an untaxed export would
+  # land in SGST, which Table 9B can't carry for an export.
+  defp export_note_problems(%CreditNote{invoice: invoice} = note) do
+    case export_invoice_problems(invoice) do
+      [] ->
+        totals = note |> note_lines() |> sum_amounts()
+
+        if totals.cgst + totals.sgst + totals.igst != 0 and head(invoice, :igst) == 0,
+          do: ["charges tax, but its export invoice #{invoice.invoice_number} charged none"],
+          else: []
+
+      problems ->
+        Enum.map(problems, &"is on #{invoice.invoice_number}, which #{&1}")
+    end
+  end
+
+  # 1 is the column's default: a rate for a foreign currency nobody set.
+  defp rate_problem(%Invoice{currency: currency}) when currency in [nil, "INR"], do: nil
+
+  defp rate_problem(%Invoice{currency: currency, exchange_rate: rate}) do
+    cond do
+      is_nil(rate) or Decimal.compare(rate, 0) != :gt -> "has no exchange rate for #{currency}"
+      Decimal.equal?(rate, 1) -> "has #{currency} at the default exchange rate of 1"
+      true -> nil
+    end
+  end
+
+  defp export_problems_message(problems) do
+    "These exports can't be filed in GSTR-1 as they stand. Correct them, then download again: " <>
+      Enum.map_join(problems, "; ", fn {document, reason} -> "#{document} #{reason}" end) <> "."
+  end
+
+  defp note_type_name(%CreditNote{note_type: "Debit"}), do: "debit note"
+  defp note_type_name(_credit), do: "credit note"
 
   defp absorb_b2b(invoice, lines, groups) do
     entry =
@@ -402,7 +462,7 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
 
   defp absorb_note(%CreditNote{invoice: invoice} = note, sections) do
     section = section(invoice)
-    lines = note |> note_lines() |> export_lines(invoice, section, export_amount(note.grand_total, invoice))
+    lines = note |> note_lines() |> reported(invoice, section)
     sign = if note.note_type == "Debit", do: 1, else: -1
     sections = %{sections | hsn: absorb_hsn(lines, section == :b2b, sections.hsn, sign)}
 
@@ -439,11 +499,11 @@ defmodule QuantumBilling.Compliance.GSTNExporter do
 
       :exp ->
         entry = %{
-          "typ" => if(invoice.export_type == "EXPORT_WITH_PAY", do: "EXPWP", else: "EXPWOP"),
+          "typ" => if(export_kind(invoice) == :wpay, do: "EXPWP", else: "EXPWOP"),
           "ntty" => note_type(note),
           "nt_num" => note.note_number,
           "nt_dt" => format_date(note.note_date),
-          "val" => rupees(export_amount(note.grand_total, invoice)),
+          "val" => rupees(in_rupees(note.grand_total, invoice)),
           "itms" => rate_lines(lines, :igst_only)
         }
 

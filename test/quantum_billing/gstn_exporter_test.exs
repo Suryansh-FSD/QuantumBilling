@@ -71,54 +71,48 @@ defmodule QuantumBilling.GSTNExporterTest do
 
   describe "generate_gstr1_json/1" do
     test "refuses inconsistent exports created through the invoice context" do
-      assert {:ok, _} =
-               Settings.update_section(
-                 Settings.get_organization(),
-                 %{"company_state" => "Maharashtra (27)"},
-                 :company
-               )
+      exporter_in("Maharashtra (27)")
 
-      for {type, currency, rate} <- [
-            {"EXPORT_WITHOUT_PAY", "INR", "1"},
-            {"EXPORT_WITH_PAY", "USD", "1"}
+      for {type, currency, rate, reason} <- [
+            {"EXPORT_WITHOUT_PAY", "INR", "1", "without payment of tax"},
+            {"EXPORT_WITH_PAY", "USD", "1", "default exchange rate of 1"}
           ] do
         assert {:ok, invoice} =
-                 QuantumBilling.Invoices.create_invoice(%{
-                   "invoice_date" => "2026-03-01",
-                   "client_name" => "Foreign buyer",
-                   "place_of_supply" => "Other Countries (96)",
+                 create_export(%{
                    "export_type" => type,
                    "currency" => currency,
-                   "exchange_rate" => rate,
-                   "items" => %{
-                     "0" => %{
-                       "description" => "Services",
-                       "quantity" => "1",
-                       "rate" => "1000",
-                       "tax_rate" => "18",
-                       "hsn_sac" => "998313"
-                     }
-                   }
+                   "exchange_rate" => rate
                  })
 
         assert {:error, message} = GSTNExporter.generate_gstr1_json("032026")
-        assert message =~ invoice.invoice_number
+        assert message =~ "#{invoice.invoice_number} "
+        assert message =~ reason
       end
     end
 
+    test "refuses an export that charged CGST and SGST" do
+      exporter_in("Maharashtra (27)")
+
+      assert {:ok, invoice} =
+               create_export(%{
+                 "place_of_supply" => "Maharashtra (27)",
+                 "export_type" => "EXPORT_WITH_PAY"
+               })
+
+      assert invoice.cgst_amount > 0
+
+      assert {:error, message} = GSTNExporter.generate_gstr1_json("032026")
+      assert message =~ "#{invoice.invoice_number} charges CGST/SGST"
+    end
+
     test "accepts multi-line non-integer-rate exports created through create_invoice" do
-      assert {:ok, _} =
-               Settings.update_section(
-                 Settings.get_organization(),
-                 %{"company_state" => "Maharashtra (27)"},
-                 :company
-               )
+      exporter_in("Maharashtra (27)")
 
       assert {:ok, invoice} =
                QuantumBilling.Invoices.create_invoice(%{
                  "invoice_date" => "2026-03-01",
                  "client_name" => "Foreign buyer",
-                 "place_of_supply" => "Other Countries (96)",
+                 "place_of_supply" => "Karnataka (29)",
                  "export_type" => "EXPORT_WITH_PAY",
                  "currency" => "USD",
                  "exchange_rate" => "82.50",
@@ -150,6 +144,139 @@ defmodule QuantumBilling.GSTNExporterTest do
       assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
       assert [%{"exp_typ" => "WPAY", "inv" => [entry]}] = json["exp"]
       assert entry["inum"] == invoice.invoice_number
+
+      # Each total converted once, at 82.50, and the lines add up to it.
+      at_rate = &(&1 |> Decimal.new() |> Decimal.mult(Decimal.new("82.50")) |> Decimal.round(0))
+      assert total(entry["itms"], "txval") == Decimal.to_integer(at_rate.(invoice.taxable_value))
+      assert total(entry["itms"], "iamt") == Decimal.to_integer(at_rate.(invoice.igst_amount))
+      assert round(entry["val"] * 100) == Decimal.to_integer(at_rate.(invoice.grand_total))
+      assert total(json["hsn"]["hsn_b2c"], "txval") == total(entry["itms"], "txval")
+    end
+
+    test "files the form's Export Invoice by its tax: WPAY with IGST, WOPAY without" do
+      exporter_in("Maharashtra (27)")
+
+      assert {:ok, paid} = create_export(%{"invoice_type" => "Export Invoice"})
+
+      assert {:ok, lut} =
+               create_export(%{"invoice_type" => "Export Invoice", "tax_rate" => "0"})
+
+      assert paid.igst_amount > 0
+      assert lut.igst_amount == 0
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      groups = Map.new(json["exp"], &{&1["exp_typ"], Enum.map(&1["inv"], fn e -> e["inum"] end)})
+      assert groups == %{"WPAY" => [paid.invoice_number], "WOPAY" => [lut.invoice_number]}
+      assert json["b2cs"] == []
+    end
+
+    test "keeps an Export Invoice to a buyer with a GSTIN in Table 4" do
+      invoice(%{invoice_number: "SEZ-1", invoice_type: "Export Invoice"})
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert [%{"inv" => [%{"inum" => "SEZ-1"}]}] = json["b2b"]
+      assert json["exp"] == []
+    end
+
+    test "converts an export's own lines, not a stored total that disagrees with them" do
+      export =
+        usd_export(%{
+          invoice_number: "EXPORT-ODD",
+          taxable_value: 90_000,
+          igst_amount: 18_000,
+          grand_total: 108_000
+        })
+
+      item(export, %{amount: 100_000, rate: 100_000})
+      item(export, %{amount: 0, rate: 0, tax_rate: 0, position: 1})
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert [%{"inv" => [%{"itms" => itms}]}] = json["exp"]
+
+      # $1,000 at 80 is ₹80,000. The $100 gap is not folded into a line.
+      assert itms |> Enum.map(&{&1["rt"], &1["txval"]}) |> Enum.sort() ==
+               [{0.0, 0.0}, {18.0, 80_000.0}]
+    end
+
+    test "leaves a VAT Export Invoice out without refusing the return" do
+      invoice(%{
+        invoice_number: "VAT-EXPORT",
+        invoice_type: "Export Invoice",
+        tax_regime: "vat",
+        client_gstin: nil,
+        currency: "AED",
+        exchange_rate: Decimal.new("1"),
+        cgst_amount: 0,
+        sgst_amount: 0
+      })
+
+      invoice(%{invoice_number: "GST-1"})
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert json["exp"] == []
+      assert [%{"inv" => [%{"inum" => "GST-1"}]}] = json["b2b"]
+    end
+
+    test "refuses a taxed note on an export that charged no tax" do
+      export =
+        invoice(%{
+          invoice_number: "EXPORT-LUT",
+          client_gstin: nil,
+          export_type: "EXPORT_WITHOUT_PAY",
+          taxable_value: 100_000,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          igst_amount: 0,
+          grand_total: 100_000
+        })
+
+      item(export, %{amount: 100_000, rate: 100_000, tax_rate: 0})
+      note = note(export, %{subtotal: 50_000, tax_total: 9_000, grand_total: 59_000})
+
+      assert {:error, message} = GSTNExporter.generate_gstr1_json("032026")
+      assert message =~ "credit note #{note.note_number} charges tax"
+      assert message =~ "EXPORT-LUT charged none"
+    end
+
+    test "reports a domestic foreign-currency invoice without a rate, and its note" do
+      domestic = invoice(%{invoice_number: "USD-DOMESTIC", currency: "USD"})
+      item(domestic, %{amount: 5_000_000, rate: 5_000_000})
+      note(domestic, %{subtotal: 100_000, tax_total: 18_000, grand_total: 118_000})
+      clear_exchange_rate(domestic)
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+      assert [%{"inv" => [%{"inum" => "USD-DOMESTIC"}]}] = json["b2b"]
+      assert [%{"nt" => [_note]}] = json["cdnr"]
+    end
+
+    test "refuses, without crashing, a note on a cancelled export with no rate" do
+      export =
+        usd_export(%{
+          invoice_number: "EXPORT-OLD",
+          invoice_date: ~D[2026-02-10],
+          status: "Cancelled"
+        })
+
+      item(export, %{amount: 100_000, rate: 100_000})
+      note = note(export, %{subtotal: 10_000, tax_total: 1_800, grand_total: 11_800})
+      clear_exchange_rate(export)
+
+      assert {:error, message} = GSTNExporter.generate_gstr1_json("032026")
+
+      assert message =~
+               "credit note #{note.note_number} is on EXPORT-OLD, which has no exchange rate for USD"
+    end
+
+    test "converts a note on a foreign-currency export at its invoice's rate" do
+      export = usd_export(%{invoice_number: "EXPORT-USD"})
+      item(export, %{amount: 100_000, rate: 100_000})
+      note(export, %{subtotal: 10_000, tax_total: 1_800, grand_total: 11_800})
+
+      assert {:ok, json} = GSTNExporter.generate_gstr1_json("032026")
+
+      assert [%{"typ" => "EXPWP", "val" => 9_440.0, "itms" => [line]}] = json["cdnur"]
+      assert %{"txval" => 8_000.0, "iamt" => 1_440.0} = line["itm_det"]
+      assert [%{"txval" => 72_000.0, "iamt" => 12_960.0}] = json["hsn"]["hsn_b2c"]
     end
 
     test "reports exports separately and converts foreign currency to INR" do
@@ -870,6 +997,66 @@ defmodule QuantumBilling.GSTNExporterTest do
     }
 
     Repo.insert!(struct(%CreditNote{}, Map.merge(defaults, attrs)))
+  end
+
+  defp exporter_in(state) do
+    assert {:ok, _} =
+             Settings.update_section(
+               Settings.get_organization(),
+               %{"company_name" => "Acme Exports", "state" => state},
+               :general
+             )
+  end
+
+  # One $1,000 line at 18%, to a buyer outside India, through the invoice context.
+  defp create_export(attrs) do
+    {tax_rate, attrs} = Map.pop(attrs, "tax_rate", "18")
+
+    %{
+      "invoice_date" => "2026-03-01",
+      "client_name" => "Foreign buyer",
+      "place_of_supply" => "Karnataka (29)",
+      "items" => %{
+        "0" => %{
+          "description" => "Services",
+          "quantity" => "1",
+          "rate" => "1000",
+          "tax_rate" => tax_rate,
+          "hsn_sac" => "998313"
+        }
+      }
+    }
+    |> Map.merge(attrs)
+    |> Invoices.create_invoice()
+  end
+
+  # $1,000 plus 18% IGST, at ₹80 to the dollar.
+  defp usd_export(attrs) do
+    invoice(
+      Map.merge(
+        %{
+          client_gstin: nil,
+          place_of_supply: "Karnataka (29)",
+          export_type: "EXPORT_WITH_PAY",
+          currency: "USD",
+          exchange_rate: Decimal.new("80"),
+          taxable_value: 100_000,
+          cgst_amount: 0,
+          sgst_amount: 0,
+          igst_amount: 18_000,
+          grand_total: 118_000
+        },
+        attrs
+      )
+    )
+  end
+
+  # Inserting nil takes the column's default of 1, so the rate is cleared after.
+  defp clear_exchange_rate(%Invoice{id: id}) do
+    {1, _} =
+      Invoice
+      |> where([i], i.id == ^id)
+      |> Repo.update_all(set: [exchange_rate: nil])
   end
 
   # Summed in paise, so float rupees compare exactly.
