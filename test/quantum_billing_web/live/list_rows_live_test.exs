@@ -100,11 +100,14 @@ defmodule QuantumBillingWeb.ListRowsLiveTest do
   end
 
   describe "quotations" do
-    test "Actions is named, and the draft row sits above Add New", %{conn: conn, scope: scope} do
+    test "S.No leads, Actions is named, and the draft row sits above Add New", %{
+      conn: conn,
+      scope: scope
+    } do
       quotation = quotation_fixture(scope)
       {:ok, view, _html} = live(conn, ~p"/quotations")
 
-      assert ["Quotation" | _] = headers(view)
+      assert ["S.No", "Quotation" | _] = headers(view)
       assert List.last(headers(view)) == "Actions"
       assert has_element?(view, "#quotations #quotation-#{quotation.id}")
       assert has_element?(view, "#quotations-tail tr:last-child #quotations-add-new")
