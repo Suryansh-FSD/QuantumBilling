@@ -83,7 +83,10 @@ defmodule QuantumBillingWeb.DashboardLiveTest do
 
     tax = view |> element("#dashboard-tax-summary") |> render()
     assert tax =~ "CGST + SGST"
-    assert tax =~ "Total"
+
+    # The Total sits in the footer, at the bottom of the card, not among the types.
+    assert has_element?(view, "#dashboard-tax-summary tfoot#dashboard-tax-total tr", "Total")
+    refute has_element?(view, "#dashboard-tax-summary tbody tr", "Total")
 
     clients = view |> element("#dashboard-top-clients") |> render()
     assert clients =~ "Beta Ltd"

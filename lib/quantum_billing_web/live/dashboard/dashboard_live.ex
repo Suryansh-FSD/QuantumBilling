@@ -192,8 +192,10 @@ defmodule QuantumBillingWeb.DashboardLive do
             <span class="text-xs text-base-content/45">{@period_label}</span>
           </div>
 
-          <div :if={@has_tax_rows} class="overflow-x-auto">
-            <table class="w-full">
+          <%!-- The table fills the card, and a filler row takes the spare height, so
+               the Total sits at the bottom of the box however tall Top Clients is. --%>
+          <div :if={@has_tax_rows} class="flex min-h-0 flex-1 flex-col overflow-x-auto">
+            <table class="h-full w-full">
               <thead>
                 <tr class={table_head_class()}>
                   <th class="pr-4 text-left">Tax Type</th>
@@ -207,27 +209,33 @@ defmodule QuantumBillingWeb.DashboardLive do
               </thead>
 
               <tbody>
-                <tr
+                <.tax_summary_row
                   :for={row <- @tax_rows}
-                  class={[table_row_class(), row.total? && "font-semibold [&>td]:underline"]}
+                  :if={not row.total?}
+                  row={row}
+                  currency={@currency}
+                  gst_columns?={@gst_columns?}
+                  vat_column?={@vat_column?}
+                />
+                <tr
+                  aria-hidden="true"
+                  class="h-full [&>td]:border-r [&>td]:border-base-300 [&>td:last-child]:border-r-0"
                 >
-                  <td class="py-2.5 pr-4">{row.label}</td>
-                  <td class="py-2.5 pr-4">{money(row.taxable_value, @currency, decimals: 2)}</td>
-                  <td :if={@gst_columns?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.cgst} currency={@currency} />
-                  </td>
-                  <td :if={@gst_columns?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.sgst} currency={@currency} />
-                  </td>
-                  <td :if={@gst_columns?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.igst} currency={@currency} />
-                  </td>
-                  <td :if={@vat_column?} class="py-2.5 pr-4">
-                    <.tax_cell amount={row.vat} currency={@currency} />
-                  </td>
-                  <td class="py-2.5">{money(row.total_tax, @currency, decimals: 2)}</td>
+                  <td :for={_column <- 1..tax_column_count(@gst_columns?, @vat_column?)} />
                 </tr>
               </tbody>
+
+              <tfoot id="dashboard-tax-total">
+                <.tax_summary_row
+                  :for={row <- @tax_rows}
+                  :if={row.total?}
+                  row={row}
+                  currency={@currency}
+                  gst_columns?={@gst_columns?}
+                  vat_column?={@vat_column?}
+                  class="border-t border-base-300 bg-(--qb-head-bg) font-semibold [&>td]:border-t [&>td]:border-base-300"
+                />
+              </tfoot>
             </table>
           </div>
 
@@ -427,6 +435,39 @@ defmodule QuantumBillingWeb.DashboardLive do
       }
     end)
     |> Enum.reject(&(&1.value == 0))
+  end
+
+  attr :row, :map, required: true
+  attr :currency, :string, required: true
+  attr :gst_columns?, :boolean, required: true
+  attr :vat_column?, :boolean, required: true
+  attr :class, :string, default: nil
+
+  defp tax_summary_row(assigns) do
+    ~H"""
+    <tr class={[table_row_class(), @class]}>
+      <td class="py-2.5 pr-4">{@row.label}</td>
+      <td class="py-2.5 pr-4">{money(@row.taxable_value, @currency, decimals: 2)}</td>
+      <td :if={@gst_columns?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.cgst} currency={@currency} />
+      </td>
+      <td :if={@gst_columns?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.sgst} currency={@currency} />
+      </td>
+      <td :if={@gst_columns?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.igst} currency={@currency} />
+      </td>
+      <td :if={@vat_column?} class="py-2.5 pr-4">
+        <.tax_cell amount={@row.vat} currency={@currency} />
+      </td>
+      <td class="py-2.5">{money(@row.total_tax, @currency, decimals: 2)}</td>
+    </tr>
+    """
+  end
+
+  # Tax Type, Taxable Value and Total Tax, plus the tax columns in use.
+  defp tax_column_count(gst_columns?, vat_column?) do
+    3 + if(gst_columns?, do: 3, else: 0) + if(vat_column?, do: 1, else: 0)
   end
 
   defp export_period("This Financial Year"), do: "this financial year"
