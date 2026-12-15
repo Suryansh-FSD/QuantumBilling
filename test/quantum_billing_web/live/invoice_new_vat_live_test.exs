@@ -77,7 +77,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive.VATTest do
   test "a new line starts on the default rate", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
-    render_change(view, "validate", %{
+    render_change(element(view, "#invoice-form"), %{
       "invoice" =>
         params(%{"0" => item(rate("Zero-rated"), "100")}, %{"items_sort" => ["0", "new"]})
     })
@@ -89,7 +89,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive.VATTest do
   test "the summary shows VAT by rate", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
-    render_change(view, "validate", %{
+    render_change(element(view, "#invoice-form"), %{
       "invoice" =>
         params(%{
           "0" => item(rate("Standard 5%"), "1000"),
@@ -108,7 +108,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive.VATTest do
   test "reverse charge takes the VAT off", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
-    render_change(view, "validate", %{
+    render_change(element(view, "#invoice-form"), %{
       "invoice" =>
         params(%{"0" => item(rate("Standard 5%"), "1000")}, %{"reverse_charge" => "true"})
     })
@@ -123,7 +123,7 @@ defmodule QuantumBillingWeb.InvoiceNewLive.VATTest do
     {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
     {:error, {:live_redirect, %{to: "/invoices/" <> id}}} =
-      render_submit(view, "save", %{
+      render_submit(element(view, "#invoice-form"), %{
         "invoice" => params(%{"0" => item(rate("Standard 5%"), "1000")})
       })
 

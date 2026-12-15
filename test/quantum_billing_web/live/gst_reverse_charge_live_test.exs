@@ -70,7 +70,7 @@ defmodule QuantumBillingWeb.GSTReverseChargeLiveTest do
   test "the summary leaves the tax out of the total and says why", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
-    render_change(view, "validate", %{
+    render_change(element(view, "#invoice-form"), %{
       "invoice" => %{
         "place_of_supply" => "Maharashtra (27)",
         "client_name" => "Northwind Traders",

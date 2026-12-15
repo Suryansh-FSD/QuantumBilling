@@ -227,7 +227,7 @@ defmodule QuantumBillingWeb.HsnSuggestions do
   note for a few seconds.
   """
   def picked(socket, index, code, rate) do
-    Process.send_after(self(), {:clear_hsn_notice, index}, @notice_ms)
+    clear_notice_later(index)
 
     type = code |> HsnFinder.code_type() |> to_string() |> String.upcase()
 
@@ -242,6 +242,11 @@ defmodule QuantumBillingWeb.HsnSuggestions do
       }
     end)
   end
+
+  # The LiveView gets `{:clear_hsn_notice, index}`. A page that hosts the
+  # form in a LiveComponent forwards it with `send_update(clear_hsn_notice: index)`.
+  defp clear_notice_later(index),
+    do: Process.send_after(self(), {:clear_hsn_notice, index}, @notice_ms)
 
   @doc "Clears the note, unless a later pick has replaced it."
   def clear_notice(socket, index) do

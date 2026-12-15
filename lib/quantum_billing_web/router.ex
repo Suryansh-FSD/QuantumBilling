@@ -194,14 +194,14 @@ defmodule QuantumBillingWeb.Router do
       # The step after BusinessController.switch: needs the business it names.
       live "/businesses/ready", BusinessReadyLive, :show
       live "/invoices", InvoicesLive, :index
-      live "/invoices/new", InvoiceNewLive, :new
+      live "/invoices/new", InvoicesLive, :new
       # Before "/invoices/:id", or "new" and "<id>/edit" would both match it.
-      live "/invoices/:id/edit", InvoiceNewLive, :edit
+      live "/invoices/:id/edit", InvoicesLive, :edit
       live "/invoices/:id", InvoiceShowLive, :show
       live "/quotations", QuotationsLive, :index
-      live "/quotations/new", QuotationNewLive, :new
+      live "/quotations/new", QuotationsLive, :new
       # Before "/quotations/:id", as for invoices.
-      live "/quotations/:id/edit", QuotationNewLive, :edit
+      live "/quotations/:id/edit", QuotationsLive, :edit
       live "/quotations/:id", QuotationShowLive, :show
       live "/clients", ClientsLive, :index
       live "/clients/new", ClientsLive, :new

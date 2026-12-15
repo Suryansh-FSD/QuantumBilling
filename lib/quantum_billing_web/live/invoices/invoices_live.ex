@@ -2,6 +2,10 @@ defmodule QuantumBillingWeb.InvoicesLive do
   @moduledoc """
   The Invoices list: search, status filter, sorting and pagination, all done
   in the database by `Invoices.page/1`. Only the visible rows are held.
+
+  `/invoices/new` (`?quotation=ID` converts an accepted quotation) and
+  `/invoices/:id/edit` open the editor, `InvoiceFormComponent`, in a side
+  panel over the list. It starts at full width, for the lines.
   """
   use QuantumBillingWeb, :live_view
 
@@ -10,6 +14,12 @@ defmodule QuantumBillingWeb.InvoicesLive do
 
   alias QuantumBilling.CustomFields
   alias QuantumBilling.Invoices
+  alias QuantumBilling.Invoices.Invoice
+  alias QuantumBilling.Quotations
+  alias QuantumBilling.Quotations.Quotation
+  alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.Organization
+  alias QuantumBillingWeb.InvoiceFormComponent
   alias QuantumBillingWeb.LiveRefresh
 
   @per_page 10
@@ -41,18 +51,90 @@ defmodule QuantumBillingWeb.InvoicesLive do
      |> assign(:sort_field, :invoice_date)
      |> assign(:sort_dir, :desc)
      |> assign(:page, 1)
-     |> assign(:per_page, @per_page)}
+     |> assign(:per_page, @per_page)
+     |> assign(:loaded?, false)
+     |> assign(:panel_invoice, nil)
+     |> assign(:from_quotation, nil)}
   end
 
-  # Applies a search or status from the URL before the first render.
+  # Applies a search or status from the URL before the first render. Opening
+  # or closing the panel keeps the page the list is on.
   def handle_params(params, _uri, socket) do
-    {:noreply,
-     socket
-     |> assign(:search, param(params, "q", socket.assigns.search))
-     |> assign(:status_filter, status_param(params, socket.assigns.status_filter))
-     |> assign(:page, 1)
-     |> load_page()}
+    search = param(params, "q", socket.assigns.search)
+    status = status_param(params, socket.assigns.status_filter)
+
+    socket =
+      if socket.assigns.loaded? and search == socket.assigns.search and
+           status == socket.assigns.status_filter do
+        socket
+      else
+        socket
+        |> assign(search: search, status_filter: status, page: 1, loaded?: true)
+        |> load_page()
+      end
+
+    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
   end
+
+  defp apply_action(socket, :index, _params) do
+    socket
+    |> assign(:page_title, "Invoices")
+    |> assign(panel_invoice: nil, from_quotation: nil)
+  end
+
+  defp apply_action(socket, :new, %{"quotation" => id}) do
+    case Quotations.get_quotation(id) do
+      nil ->
+        socket
+        |> put_flash(:error, "That quotation does not exist.")
+        |> push_navigate(to: ~p"/quotations")
+
+      %Quotation{} = quotation ->
+        # Only an Accepted quotation with no invoice yet opens the form; the
+        # save checks again under a lock.
+        if Quotations.convertible?(quotation) do
+          socket
+          |> assign(:page_title, new_title())
+          |> assign(panel_invoice: %Invoice{}, from_quotation: quotation)
+        else
+          socket
+          |> put_flash(:error, not_convertible_message(quotation))
+          |> push_navigate(to: ~p"/quotations/#{quotation.id}")
+        end
+    end
+  end
+
+  defp apply_action(socket, :new, _params) do
+    socket
+    |> assign(:page_title, new_title())
+    |> assign(panel_invoice: %Invoice{}, from_quotation: nil)
+  end
+
+  defp apply_action(socket, :edit, %{"id" => id}) do
+    case Invoices.get_invoice(id) do
+      nil ->
+        socket
+        |> put_flash(:error, "That invoice does not exist.")
+        |> push_navigate(to: ~p"/invoices")
+
+      invoice ->
+        socket
+        |> assign(:page_title, "Edit #{invoice.invoice_number}")
+        |> assign(panel_invoice: invoice, from_quotation: nil)
+    end
+  end
+
+  defp new_title do
+    if Organization.vat?(Settings.get_organization()),
+      do: "Create New Invoice",
+      else: "Create New GST Invoice"
+  end
+
+  defp not_convertible_message(%Quotation{invoice: %Invoice{invoice_number: number}}),
+    do: "This quotation was already converted to #{number}."
+
+  defp not_convertible_message(_quotation),
+    do: "Only an accepted quotation can be converted. Accept it first."
 
   defp param(params, key, fallback) do
     case Map.get(params, key) do
@@ -152,6 +234,41 @@ defmodule QuantumBillingWeb.InvoicesLive do
     end
   end
 
+  # The draft is now an invoice with a number: the URL follows it so a reload
+  # reopens it. A create that lands after the panel closed (its blur raced the
+  # close) must not reopen it.
+  def handle_info({InvoiceFormComponent, {:created, invoice}}, socket) do
+    socket =
+      socket
+      |> put_flash(:info, InvoiceFormComponent.saved_message(:created, invoice))
+      |> load_page()
+
+    if socket.assigns.live_action == :new do
+      {:noreply, push_patch(socket, to: ~p"/invoices/#{invoice.id}/edit")}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({InvoiceFormComponent, {:updated, _invoice}}, socket) do
+    {:noreply, load_page(socket)}
+  end
+
+  def handle_info({InvoiceFormComponent, {:done, invoice, outcome}}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, InvoiceFormComponent.saved_message(outcome, invoice))
+     |> load_page()
+     |> push_patch(to: ~p"/invoices")}
+  end
+
+  # The HSN "please verify" note times out in the LiveView process; the form
+  # that shows it is the panel's component.
+  def handle_info({:clear_hsn_notice, index}, socket) do
+    send_update(InvoiceFormComponent, id: "invoice-panel-form", clear_hsn_notice: index)
+    {:noreply, socket}
+  end
+
   # Throttled: a burst of writes, like the nightly recurring sweep, reloads once per window.
   def handle_info({:invoice_changed, _invoice}, socket) do
     {:noreply, LiveRefresh.changed(socket, &load_page/1)}
@@ -200,7 +317,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
         <:actions>
           <.link
             id="invoices-create"
-            navigate={~p"/invoices/new"}
+            patch={~p"/invoices/new"}
             class={action_button_class()}
             title="Create New GST Invoice"
           >
@@ -301,7 +418,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
                 <tr
                   :for={{row, index} <- Enum.with_index(@rows)}
                   id={"invoice-#{row.id}"}
-                  class={table_row_class()}
+                  class={[table_row_class(), editing?(@panel_invoice, row) && "bg-primary/5"]}
                 >
                   <td class="whitespace-nowrap text-center text-(--qb-faint) tabular-nums">
                     {@row_offset + index + 1}
@@ -356,7 +473,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
                           class="dropdown-content menu z-10 mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1.5 text-sm shadow-lg"
                         >
                           <li>
-                            <.link navigate={~p"/invoices/#{row.id}/edit"}>
+                            <.link id={"edit-invoice-#{row.id}"} patch={~p"/invoices/#{row.id}/edit"}>
                               <.icon name="hero-pencil-square" class="size-4" /> Edit
                             </.link>
                           </li>
@@ -396,7 +513,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
         >
           <.link
             id="invoices-add-new"
-            navigate={~p"/invoices/new"}
+            patch={~p"/invoices/new"}
             class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
           >
             <.icon name="hero-plus" class="size-3.5" /> Add New
@@ -404,7 +521,29 @@ defmodule QuantumBillingWeb.InvoicesLive do
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>
+
+      <%!-- Closing saves a draft's last change first, even one made without
+           leaving a field (adding a line), then goes back to the list. --%>
+      <Layouts.side_panel
+        :if={@panel_invoice}
+        id="invoice-panel"
+        label={@page_title}
+        expandable
+        expanded
+        on_close={JS.push("autosave", target: "#invoice-form") |> JS.patch(~p"/invoices")}
+      >
+        <.live_component
+          module={InvoiceFormComponent}
+          id="invoice-panel-form"
+          invoice={@panel_invoice}
+          from_quotation={@from_quotation}
+          current_scope={@current_scope}
+        />
+      </Layouts.side_panel>
     </Layouts.app>
     """
   end
+
+  defp editing?(%Invoice{id: id}, %{id: id}) when not is_nil(id), do: true
+  defp editing?(_panel, _row), do: false
 end

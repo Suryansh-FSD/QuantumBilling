@@ -1315,7 +1315,7 @@ defmodule QuantumBillingWeb.Layouts do
       id={@id}
       role="dialog"
       aria-label={@label}
-      data-expanded={@expanded}
+      data-expanded={@expanded && "true"}
       phx-window-keydown={@close}
       phx-key="Escape"
       phx-mounted={
@@ -1355,7 +1355,7 @@ defmodule QuantumBillingWeb.Layouts do
         <div class="ml-auto flex items-center gap-1.5">{render_slot(@actions)}</div>
       </div>
 
-      <div class="min-h-0 flex-1 overflow-y-auto">{render_slot(@inner_block)}</div>
+      <div class="@container min-h-0 flex-1 overflow-y-auto">{render_slot(@inner_block)}</div>
     </aside>
     """
   end

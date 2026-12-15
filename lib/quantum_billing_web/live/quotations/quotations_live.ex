@@ -2,11 +2,16 @@ defmodule QuantumBillingWeb.QuotationsLive do
   @moduledoc """
   The Quotations list: search, status tabs with counts (Expired included),
   sorting and pagination, all done in the database by `Quotations.page/1`.
+
+  `/quotations/new` and `/quotations/:id/edit` open the editor,
+  `QuotationFormComponent`, in a side panel over the list. It starts at full
+  width, for the lines.
   """
   use QuantumBillingWeb, :live_view
 
   alias QuantumBilling.Quotations
   alias QuantumBilling.Quotations.Quotation
+  alias QuantumBillingWeb.QuotationFormComponent
 
   @per_page 10
 
@@ -21,11 +26,14 @@ defmodule QuantumBillingWeb.QuotationsLive do
      |> assign(:sort_dir, :desc)
      |> assign(:page, 1)
      |> assign(:per_page, @per_page)
+     |> assign(:loaded?, false)
+     |> assign(:panel_quotation, nil)
      |> stream_configure(:quotations, dom_id: &"quotation-#{&1.id}")
      |> stream(:quotations, [])}
   end
 
-  # Applies a search or status from the URL before the first render.
+  # Applies a search or status from the URL before the first render. Opening
+  # or closing the panel keeps the page the list is on.
   def handle_params(params, _uri, socket) do
     status =
       case params["status"] do
@@ -33,12 +41,49 @@ defmodule QuantumBillingWeb.QuotationsLive do
         _missing -> socket.assigns.status_filter
       end
 
-    {:noreply,
-     socket
-     |> assign(:search, if(is_binary(params["q"]), do: params["q"], else: socket.assigns.search))
-     |> assign(:status_filter, status)
-     |> assign(:page, 1)
-     |> load_page()}
+    search = if is_binary(params["q"]), do: params["q"], else: socket.assigns.search
+
+    socket =
+      if socket.assigns.loaded? and search == socket.assigns.search and
+           status == socket.assigns.status_filter do
+        socket
+      else
+        socket
+        |> assign(search: search, status_filter: status, page: 1, loaded?: true)
+        |> load_page()
+      end
+
+    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  end
+
+  defp apply_action(socket, :index, _params) do
+    assign(socket, page_title: "Quotations", panel_quotation: nil)
+  end
+
+  defp apply_action(socket, :new, _params) do
+    assign(socket, page_title: "New Quotation", panel_quotation: %Quotation{})
+  end
+
+  # Only a Draft or Sent quotation can be edited; any other goes back to its page.
+  defp apply_action(socket, :edit, %{"id" => id}) do
+    case Quotations.get_quotation(id) do
+      nil ->
+        socket
+        |> put_flash(:error, "That quotation does not exist.")
+        |> push_navigate(to: ~p"/quotations")
+
+      %Quotation{} = quotation ->
+        if Quotation.editable?(quotation) do
+          assign(socket, page_title: "Edit #{quotation.number}", panel_quotation: quotation)
+        else
+          socket
+          |> put_flash(
+            :error,
+            "An #{String.downcase(quotation.status)} quotation can't be edited."
+          )
+          |> push_navigate(to: ~p"/quotations/#{quotation}")
+        end
+    end
   end
 
   def handle_event("search", %{"q" => q}, socket) do
@@ -109,6 +154,38 @@ defmodule QuantumBillingWeb.QuotationsLive do
     end
   end
 
+  def handle_info({QuotationFormComponent, {:created, quotation}}, socket) do
+    socket =
+      socket
+      |> put_flash(:info, QuotationFormComponent.saved_message(:created, quotation))
+      |> load_page()
+
+    if socket.assigns.live_action == :new do
+      {:noreply, push_patch(socket, to: ~p"/quotations/#{quotation.id}/edit")}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({QuotationFormComponent, {:updated, _quotation}}, socket) do
+    {:noreply, load_page(socket)}
+  end
+
+  def handle_info({QuotationFormComponent, {:done, quotation, outcome}}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, QuotationFormComponent.saved_message(outcome, quotation))
+     |> load_page()
+     |> push_patch(to: ~p"/quotations")}
+  end
+
+  # The HSN "please verify" note times out in the LiveView process; the form
+  # that shows it is the panel's component.
+  def handle_info({:clear_hsn_notice, index}, socket) do
+    send_update(QuotationFormComponent, id: "quotation-panel-form", clear_hsn_notice: index)
+    {:noreply, socket}
+  end
+
   defp load_page(socket) do
     today = Quotations.today()
 
@@ -154,7 +231,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
         <:actions>
           <.link
             id="new-quotation"
-            navigate={~p"/quotations/new"}
+            patch={~p"/quotations/new"}
             class={action_button_class()}
             title="New Quotation"
           >
@@ -213,7 +290,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
           }
         >
           <:action :if={not @filtered?}>
-            <.link navigate={~p"/quotations/new"} class={secondary_button_class()}>
+            <.link patch={~p"/quotations/new"} class={secondary_button_class()}>
               <.icon name="hero-plus" class="size-3.5" /> Add a Quotation
             </.link>
           </:action>
@@ -239,7 +316,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
                   <.sortable_th label="Amount" field={:amount} icon="hero-banknotes" />
                 </th>
                 <th class="w-36"><.col_head label="Status" icon="hero-signal" /></th>
-                <th class="w-20"><span class="sr-only">Actions</span></th>
+                <th class="w-24"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
 
@@ -285,6 +362,16 @@ defmodule QuantumBillingWeb.QuotationsLive do
                     >
                       <.icon name="hero-eye" class="size-4" />
                     </.link>
+                    <.link
+                      :if={Quotation.editable?(quotation)}
+                      id={"edit-quotation-#{quotation.id}"}
+                      patch={~p"/quotations/#{quotation}/edit"}
+                      class={row_action_class()}
+                      aria-label="Edit quotation"
+                      title="Edit"
+                    >
+                      <.icon name="hero-pencil-square" class="size-4" />
+                    </.link>
                     <button
                       :if={not Quotation.converted?(quotation)}
                       type="button"
@@ -311,7 +398,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
         >
           <.link
             id="quotations-add-new"
-            navigate={~p"/quotations/new"}
+            patch={~p"/quotations/new"}
             class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
           >
             <.icon name="hero-plus" class="size-3.5" /> Add New
@@ -319,6 +406,24 @@ defmodule QuantumBillingWeb.QuotationsLive do
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>
+
+      <%!-- Closing saves a draft's last change first, even one made without
+           leaving a field (adding a line), then goes back to the list. --%>
+      <Layouts.side_panel
+        :if={@panel_quotation}
+        id="quotation-panel"
+        label={@page_title}
+        expandable
+        expanded
+        on_close={JS.push("autosave", target: "#quotation-form") |> JS.patch(~p"/quotations")}
+      >
+        <.live_component
+          module={QuotationFormComponent}
+          id="quotation-panel-form"
+          quotation={@panel_quotation}
+          current_scope={@current_scope}
+        />
+      </Layouts.side_panel>
     </Layouts.app>
     """
   end

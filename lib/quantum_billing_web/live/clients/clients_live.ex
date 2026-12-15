@@ -182,13 +182,16 @@ defmodule QuantumBillingWeb.ClientsLive do
   end
 
   # The draft is now a client: its row replaces the draft row, and the URL
-  # follows it so a reload reopens it.
+  # follows it so a reload reopens it. A create that lands after the panel
+  # closed (its blur raced the close) must not reopen it.
   def handle_info({ClientFormComponent, {:created, client}}, socket) do
-    {:noreply,
-     socket
-     |> put_flash(:info, "#{client.name} added.")
-     |> load_page()
-     |> push_patch(to: ~p"/clients/#{client.id}/edit")}
+    socket = socket |> put_flash(:info, "#{client.name} added.") |> load_page()
+
+    if socket.assigns.live_action == :new do
+      {:noreply, push_patch(socket, to: ~p"/clients/#{client.id}/edit")}
+    else
+      {:noreply, socket}
+    end
   end
 
   def handle_info({ClientFormComponent, {:updated, _client}}, socket) do

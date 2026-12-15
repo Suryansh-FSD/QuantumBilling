@@ -554,12 +554,13 @@ defmodule QuantumBillingWeb.ClientFormComponent do
   slot :inner_block, required: true
 
   # Toggled in the browser: a JS-set attribute survives the re-render each
-  # save causes, where a <details> would spring back open.
+  # save causes, where a <details> would spring back open. Rendered as "true",
+  # the value the toggle flips, so a closed section opens on the first click.
   defp panel_section(assigns) do
     ~H"""
     <section
       id={@id}
-      data-collapsed={not @open}
+      data-collapsed={!@open && "true"}
       class="group border-t border-base-300 first:border-t-0"
     >
       <button

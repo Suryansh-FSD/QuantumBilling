@@ -58,8 +58,7 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
   # A change to one field of row `index`, as the browser sends it.
   defp type(view, items, index, field, form \\ "invoice") do
     render_change(
-      view,
-      "validate",
+      element(view, "##{form}-form"),
       Map.put(params(items, form), "_target", [form, "items", to_string(index), field])
     )
   end
@@ -174,6 +173,9 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
       assert has_element?(view, "#invoice-hsn-row-0", "please verify")
 
       send(view.pid, {:clear_hsn_notice, "0"})
+      # The page passes it on to the form component with send_update, which
+      # queues behind this render; the assertions below come after both.
+      _ = render(view)
       refute has_element?(view, "#invoice-hsn-note-0", "please verify")
       refute has_element?(view, "#invoice-hsn-row-0")
     end
@@ -223,7 +225,7 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
         |> put_in(["invoice", "items_sort"], ["0", "1", "new"])
         |> Map.put("_target", ["invoice", "items_sort"])
 
-      render_change(view, "validate", add)
+      render_change(element(view, "#invoice-form"), add)
       items = Map.put(items, "2", line(""))
       type(view, items, 1, "description")
       assert has_element?(view, option(1, "9401") <> "[data-confirm]")
@@ -235,7 +237,7 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
         |> put_in(["invoice", "items_drop"], ["0"])
         |> Map.put("_target", ["invoice", "items_drop"])
 
-      render_change(view, "validate", remove)
+      render_change(element(view, "#invoice-form"), remove)
       type(view, %{"0" => manual, "1" => line("Office chair")}, 0, "description")
       assert has_element?(view, option(0, "9401") <> "[data-confirm]")
 
@@ -318,8 +320,7 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
       assert has_element?(view, "#invoice-hsn-lookup-0")
 
       render_change(
-        view,
-        "validate",
+        element(view, "#invoice-form"),
         params(items) |> Map.put("hsn_lookup", "furniture") |> Map.put("_target", ["hsn_lookup"])
       )
 
@@ -332,7 +333,7 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
       type(view, %{"0" => line("Office chair")}, 0, "description")
-      render_hook(view, "close_hsn", %{})
+      render_hook(element(view, "#invoice-form"), "close_hsn", %{})
 
       refute has_element?(view, panel(0))
     end
@@ -359,7 +360,7 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
-    render_change(view, "validate", %{
+    render_change(element(view, "#invoice-form"), %{
       "invoice" => %{"client_name" => "Gulf Trading", "items" => %{"0" => line("Office chair")}},
       "_target" => ["invoice", "items", "0", "description"]
     })

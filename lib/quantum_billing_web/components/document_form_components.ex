@@ -27,6 +27,107 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   alias QuantumBilling.TaxRates.TaxRate
   alias QuantumBillingWeb.HsnSuggestions
 
+  attr :id, :string,
+    required: true,
+    doc: "prefixes the ids: `invoice` gives `invoice-panel-title`"
+
+  attr :icon, :string, required: true
+  attr :title, :string, default: nil, doc: "the document number, once it has one"
+  attr :placeholder, :string, required: true
+  attr :kind, :string, required: true
+  attr :state, :atom, required: true, doc: "the save state, as `data-status` for tests"
+  attr :status, :any, required: true, doc: "`{tone, text}`, tone `:ok`, `:muted` or `:error`"
+  attr :open_path, :string, default: nil
+  attr :open_label, :string, required: true
+
+  @doc "The top of a document's side panel: its number, kind and save state, then the tabs."
+  def document_panel_header(assigns) do
+    ~H"""
+    <div class="flex items-start gap-2.5 px-4 pt-4 pb-3">
+      <span class="flex size-7 shrink-0 items-center justify-center rounded-field bg-primary/10 text-primary">
+        <.icon name={@icon} class="size-4" />
+      </span>
+      <div class="min-w-0 flex-1">
+        <h2
+          id={"#{@id}-panel-title"}
+          class={["truncate text-base font-semibold leading-7", !@title && "text-base-content/40"]}
+        >
+          {@title || @placeholder}
+        </h2>
+        <p class="flex items-center gap-1.5 text-xs text-base-content/50">
+          <span>{@kind}</span>
+          <span aria-hidden="true">·</span>
+          <span
+            id={"#{@id}-save-status"}
+            data-status={@state}
+            aria-live="polite"
+            class={[
+              elem(@status, 0) == :ok && "text-success",
+              elem(@status, 0) == :error && "text-error"
+            ]}
+          >
+            {elem(@status, 1)}
+          </span>
+        </p>
+      </div>
+    </div>
+
+    <div class="flex h-9 items-end gap-4 border-b border-base-300 px-4 text-sm">
+      <span class="flex h-full items-center gap-1.5 border-b-2 border-base-content font-medium">
+        <.icon name="hero-home" class="size-3.5" /> Home
+      </span>
+      <.link
+        :if={@open_path}
+        id={"#{@id}-panel-open"}
+        navigate={@open_path}
+        class="flex h-full items-center gap-1.5 border-b-2 border-transparent text-base-content/55 transition-colors hover:text-base-content"
+      >
+        <.icon name="hero-arrow-top-right-on-square" class="size-3.5" /> {@open_label}
+      </.link>
+    </div>
+    """
+  end
+
+  attr :form, :string, required: true, doc: "the form's DOM id"
+  attr :done_id, :string, required: true
+  attr :save_id, :string, required: true
+  attr :save_label, :string, required: true
+  attr :error?, :boolean, default: false
+
+  @doc """
+  The sticky bar at the foot of a document's side panel. Done saves and
+  closes (`after=close`); the main button saves and opens the document.
+  """
+  def document_panel_footer(assigns) do
+    ~H"""
+    <div class="sticky bottom-0 z-10 flex items-center justify-end gap-1.5 border-t border-base-300 bg-base-100 px-3 py-2">
+      <p :if={@error?} class="mr-auto flex items-center gap-1 text-xs text-error" role="alert">
+        <.icon name="hero-exclamation-circle" class="size-3.5" /> Please fix the highlighted fields.
+      </p>
+      <button
+        type="submit"
+        id={@done_id}
+        form={@form}
+        name="after"
+        value="close"
+        phx-disable-with="Saving…"
+        class={secondary_button_class()}
+      >
+        <.icon name="hero-check" class="size-3.5" /> Done
+      </button>
+      <button
+        type="submit"
+        id={@save_id}
+        form={@form}
+        phx-disable-with="Saving…"
+        class={action_button_class()}
+      >
+        <.icon name="hero-eye" class="size-3.5" /> {@save_label}
+      </button>
+    </div>
+    """
+  end
+
   attr :step, :integer, required: true
   attr :title, :string, required: true
 
@@ -50,6 +151,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   attr :client_search, :string, required: true
   attr :truncated?, :boolean, required: true
   attr :gstin_hint, :string, default: nil
+  attr :target, :any, default: nil, doc: "the `phx-target` for its events, inside a LiveComponent"
 
   @doc "Card: the client picker and the client details the document records."
   def client_section(assigns) do
@@ -79,6 +181,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                   id="client-picker-search"
                   value={@client_search}
                   phx-keyup="search_clients"
+                  phx-target={@target}
                   phx-debounce="300"
                   placeholder="Search clients by name, GSTIN or email..."
                   class={filter_input_class()}
@@ -192,6 +295,8 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   attr :hsn, :map,
     default: nil,
     doc: "HSN/SAC suggestion state (`QuantumBillingWeb.HsnSuggestions`); nil turns them off"
+
+  attr :target, :any, default: nil, doc: "the `phx-target` for its events, inside a LiveComponent"
 
   @doc "Card: the lines, with add, remove and a live amount per line."
   def items_section(assigns) do
@@ -421,6 +526,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
                     index={to_string(item_f.index)}
                     code={item_f[:hsn_sac].value}
                     rate={item_f[:tax_rate].value}
+                    target={@target}
                   />
                 </td>
               </tr>
@@ -460,7 +566,8 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
 
               if (event.key === "Escape") {
                 event.preventDefault()
-                this.pushEvent("close_hsn", {})
+                // To whatever owns the rows: the LiveView, or the form's LiveComponent.
+                this.pushEventTo(this.el, "close_hsn", {})
                 return
               }
 
@@ -701,6 +808,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   attr :index, :string, required: true
   attr :code, :any, default: nil, doc: "the row's HSN/SAC as it is now"
   attr :rate, :any, default: nil, doc: "the row's GST rate as it is now"
+  attr :target, :any, default: nil
 
   # The suggestions for a row, or its "Find HSN/SAC" search.
   defp hsn_panel(assigns) do
@@ -735,6 +843,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           index={@index}
           code={@code}
           rate={@rate}
+          target={@target}
         />
         <p
           :if={
@@ -756,6 +865,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           index={@index}
           code={@code}
           rate={@rate}
+          target={@target}
         />
         <p :if={@hsn.list == []} class="px-1 py-2 text-xs text-base-content/60">
           No match. Nothing has been filled in.
@@ -769,6 +879,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           id={"#{@form.name}-hsn-find-#{@index}"}
           phx-click="hsn_lookup_open"
           phx-value-index={@index}
+          phx-target={@target}
           class="font-semibold text-primary hover:underline"
         >
           Find HSN/SAC
@@ -785,6 +896,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         <button
           type="button"
           phx-click="close_hsn"
+          phx-target={@target}
           class="text-base-content/60 hover:text-base-content"
         >
           Close <span class="sr-only">suggestions</span>
@@ -805,6 +917,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
   attr :index, :string, required: true
   attr :code, :any, required: true
   attr :rate, :any, required: true
+  attr :target, :any, default: nil
 
   # A pick that would replace a code or rate the user did not get from a
   # suggestion asks first (`HsnSuggestions.confirm_pick?/5`).
@@ -823,6 +936,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
           aria-selected="false"
           data-hsn-option
           phx-click="pick_hsn"
+          phx-target={@target}
           phx-value-index={@index}
           phx-value-code={option.code}
           phx-value-rate={option.rate}
