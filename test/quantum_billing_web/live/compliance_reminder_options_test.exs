@@ -315,4 +315,38 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
       assert has_element?(view, "#task-delivery-options input[name='task[email_reminder]']")
     end
   end
+
+  describe "the row's chips" do
+    test "the name stands alone; each option is its own chip on the line below",
+         %{conn: conn, scope: scope} do
+      task =
+        create(scope, %{
+          "category" => "custom",
+          "custom_category" => "Rent",
+          "private" => "true",
+          "repeat" => "weekly",
+          "remind_at" => "09:30",
+          "email_reminder" => "true"
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/compliance")
+      row = "#task-#{task.id}"
+
+      assert has_element?(view, "#{row} td:first-child > p:first-child", "Pay shop rent")
+      refute has_element?(view, "#{row} td:first-child > p:first-child span")
+
+      for {id, text} <- [
+            {"task-private-#{task.id}", "Private"},
+            {"task-category-#{task.id}", "Rent"},
+            {"task-repeat-#{task.id}", "Weekly"}
+          ] do
+        assert has_element?(view, "#{row} div > span##{id}.ring-1", text)
+      end
+
+      assert has_element?(view, "#{row} div > span", "Manual")
+      assert has_element?(view, "#{row} div > span", "Reminder")
+      assert has_element?(view, "#{row} div > span", "09:30 AM")
+      assert has_element?(view, "#{row} div > span[title='Also by email']", "Email")
+    end
+  end
 end

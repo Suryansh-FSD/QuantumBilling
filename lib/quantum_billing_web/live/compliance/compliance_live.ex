@@ -298,6 +298,49 @@ defmodule QuantumBillingWeb.ComplianceLive do
     |> load_rows()
   end
 
+  @chip_tones %{
+    "blue" =>
+      "bg-blue-50 text-blue-700 ring-blue-600/15 dark:bg-blue-400/10 dark:text-blue-300 dark:ring-blue-400/25",
+    "amber" =>
+      "bg-amber-50 text-amber-800 ring-amber-600/20 dark:bg-amber-400/10 dark:text-amber-300 dark:ring-amber-400/25",
+    "violet" =>
+      "bg-violet-50 text-violet-700 ring-violet-600/15 dark:bg-violet-400/10 dark:text-violet-300 dark:ring-violet-400/25",
+    "fuchsia" =>
+      "bg-fuchsia-50 text-fuchsia-700 ring-fuchsia-600/15 dark:bg-fuchsia-400/10 dark:text-fuchsia-300 dark:ring-fuchsia-400/25",
+    "emerald" =>
+      "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-400/10 dark:text-emerald-300 dark:ring-emerald-400/25",
+    "sky" =>
+      "bg-sky-50 text-sky-700 ring-sky-600/20 dark:bg-sky-400/10 dark:text-sky-300 dark:ring-sky-400/25",
+    "indigo" =>
+      "bg-indigo-50 text-indigo-700 ring-indigo-600/15 dark:bg-indigo-400/10 dark:text-indigo-300 dark:ring-indigo-400/25"
+  }
+
+  # A task's fact as a small, equal-height chip; the tone tells the kinds apart.
+  attr :id, :string, default: nil
+  attr :tone, :string, required: true
+  attr :icon, :string, required: true
+  attr :title, :string, default: nil
+  slot :inner_block, required: true
+
+  defp task_chip(assigns) do
+    assigns = assign(assigns, :tone_class, Map.fetch!(@chip_tones, assigns.tone))
+
+    ~H"""
+    <span
+      id={@id}
+      title={@title}
+      class={[
+        "inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1.5 text-2xs font-medium",
+        "whitespace-nowrap ring-1 ring-inset",
+        @tone_class
+      ]}
+    >
+      <.icon name={@icon} class="size-3 shrink-0" />
+      {render_slot(@inner_block)}
+    </span>
+    """
+  end
+
   defp repeat_label("weekly"), do: "Weekly"
   defp repeat_label("monthly"), do: "Monthly"
   defp repeat_label("quarterly"), do: "Quarterly"
@@ -539,64 +582,69 @@ defmodule QuantumBillingWeb.ComplianceLive do
                   class={table_row_class()}
                 >
                   <td class="py-2.5 pr-4">
-                    <p class="flex items-center gap-1.5 font-medium">
-                      <span class="truncate">{row.type}</span>
-                      <span
-                        :if={row[:task]}
-                        class="shrink-0 rounded-full border border-base-300 bg-base-200 px-1.5 text-2xs font-medium text-base-content/60"
-                      >
-                        Manual
-                      </span>
-                      <span
-                        :if={row[:task] && row.task.private}
-                        id={"task-private-#{row.task.id}"}
-                        title="Only you can see this"
-                        class="inline-flex shrink-0 items-center gap-1 rounded-full border border-base-300 bg-base-200 px-1.5 text-2xs font-medium text-base-content/60"
-                      >
-                        <.icon name="hero-lock-closed" class="size-3" />
-                        <span>Private</span>
-                      </span>
+                    <p class="truncate font-medium" title={row.type}>{row.type}</p>
+
+                    <p :if={!row[:task]} class="mt-0.5 text-xs text-base-content/60">
+                      {row.subtitle}
                     </p>
 
-                    <p class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-base-content/60">
-                      <span>{row.subtitle}</span>
-                      <%= if row[:task] do %>
-                        <span
-                          :if={match?({:custom, _label}, row.category)}
-                          id={"task-category-#{row.task.id}"}
-                          class="inline-flex items-center gap-1 rounded-full bg-base-200 px-1.5 text-2xs font-medium text-base-content/70"
-                        >
-                          <.icon name="hero-tag" class="size-3" />
-                          {Compliance.category_label(row.category)}
-                        </span>
-                        <span
-                          :if={row.task.repeat != "none"}
-                          id={"task-repeat-#{row.task.id}"}
-                          class="inline-flex items-center gap-1"
-                          title={"Repeats #{row.task.repeat}"}
-                        >
-                          <.icon name="hero-arrow-path" class="size-3" /> {repeat_label(
-                            row.task.repeat
-                          )}
-                        </span>
-                        <span
-                          :if={row.task.remind_at}
-                          class="inline-flex items-center gap-1"
-                          title="Reminder time"
-                        >
-                          <.icon name="hero-clock" class="size-3" />
-                          {Calendar.strftime(row.task.remind_at, "%I:%M %p")}
-                        </span>
-                        <span
-                          :if={row.task.email_reminder}
-                          class="inline-flex items-center"
-                          title="Also by email"
-                        >
-                          <.icon name="hero-envelope" class="size-3" />
-                          <span class="sr-only">Also by email</span>
-                        </span>
-                      <% end %>
-                    </p>
+                    <%!-- One chip per fact, each kind in its own colour. --%>
+                    <div :if={row[:task]} class="mt-1 flex flex-wrap items-center gap-1">
+                      <.task_chip tone="blue" icon="hero-hand-raised" title="Added by you">
+                        Manual
+                      </.task_chip>
+                      <.task_chip
+                        :if={row.task.private}
+                        id={"task-private-#{row.task.id}"}
+                        tone="amber"
+                        icon="hero-lock-closed"
+                        title="Only you can see this"
+                      >
+                        Private
+                      </.task_chip>
+                      <.task_chip
+                        tone="violet"
+                        icon={
+                          if(row.task.kind == "reminder", do: "hero-bell", else: "hero-check-circle")
+                        }
+                      >
+                        {row.subtitle}
+                      </.task_chip>
+                      <.task_chip
+                        :if={match?({:custom, _label}, row.category)}
+                        id={"task-category-#{row.task.id}"}
+                        tone="fuchsia"
+                        icon="hero-tag"
+                        title="Category"
+                      >
+                        {Compliance.category_label(row.category)}
+                      </.task_chip>
+                      <.task_chip
+                        :if={row.task.repeat != "none"}
+                        id={"task-repeat-#{row.task.id}"}
+                        tone="emerald"
+                        icon="hero-arrow-path"
+                        title={"Repeats #{row.task.repeat}"}
+                      >
+                        {repeat_label(row.task.repeat)}
+                      </.task_chip>
+                      <.task_chip
+                        :if={row.task.remind_at}
+                        tone="sky"
+                        icon="hero-clock"
+                        title="Reminder time"
+                      >
+                        {Calendar.strftime(row.task.remind_at, "%I:%M %p")}
+                      </.task_chip>
+                      <.task_chip
+                        :if={row.task.email_reminder}
+                        tone="indigo"
+                        icon="hero-envelope"
+                        title="Also by email"
+                      >
+                        Email
+                      </.task_chip>
+                    </div>
 
                     <p
                       :if={row[:task] && row.task.notes}
