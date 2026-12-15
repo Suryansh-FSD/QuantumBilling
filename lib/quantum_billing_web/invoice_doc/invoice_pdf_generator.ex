@@ -102,6 +102,10 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
     |> PDF.render(pdf_opts)
   end
 
+  # The design's paper; the value is cast against a fixed list before it gets here.
+  defp paper_size(%{page: %{size: size}}) when size in ~w(A4 Letter A5 Legal), do: size
+  defp paper_size(_doc), do: "A4"
+
   def render("document.html", assigns) do
     ~H"""
     <!DOCTYPE html>
@@ -111,7 +115,7 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{@invoice.invoice_number}</title>
         <style>
-          @page { size: A4; margin: 12mm; }
+          @page { size: <%= paper_size(@doc) %>; margin: 12mm; }
           body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #000000; }
           @media print {
             body { padding: 0; }

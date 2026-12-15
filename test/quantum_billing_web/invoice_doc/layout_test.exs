@@ -38,6 +38,47 @@ defmodule QuantumBillingWeb.InvoiceDoc.LayoutTest do
       assert page.numerals == "proportional"
       assert page.label_color == "#71717a"
       assert page.muted_color == "#52525b"
+      assert page.body_weight == "regular"
+      assert page.heading_case == "normal"
+      assert page.heading_style == "normal"
+      assert page.label_size == "normal"
+      assert page.table_header == "plain"
+    end
+
+    test "every typeface and the newer settings survive the XML round trip" do
+      for face <- QuantumBillingWeb.InvoiceDoc.Typefaces.keys() do
+        page =
+          Layout.cast_page(Layout.default_page(), %{
+            "font" => face,
+            "heading-font" => face,
+            "base-font" => "19",
+            "body-weight" => "light",
+            "heading-scale" => "xlarge",
+            "heading-case" => "small-caps",
+            "heading-style" => "italic",
+            "label-size" => "large",
+            "table-header" => "tinted",
+            "size" => "A5",
+            "margin" => "26mm"
+          })
+
+        parsed = %Document{page: page} |> Layout.to_xml() |> Layout.parse!()
+
+        assert parsed.page == page
+        assert parsed.page.font == face
+      end
+    end
+
+    # The size reaches the stylesheet, so it is held to what the toolbar offers.
+    test "a text size outside 8-20 is refused" do
+      page = Layout.cast_page(Layout.default_page(), %{"base-font" => "200"})
+      assert page.base_font == 12
+
+      page = Layout.cast_page(Layout.default_page(), %{"base-font" => "7"})
+      assert page.base_font == 12
+
+      page = Layout.cast_page(Layout.default_page(), %{"base-font" => "8"})
+      assert page.base_font == 8
     end
 
     test "casting keeps a value the vocabulary does not hold" do

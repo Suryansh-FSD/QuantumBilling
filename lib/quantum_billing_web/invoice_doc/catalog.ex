@@ -371,6 +371,14 @@ defmodule QuantumBillingWeb.InvoiceDoc.Catalog do
     end
   end
 
+  # A bounded integer: out of range is refused like any other bad value.
+  def cast_value(value, {:range, min, max}) do
+    case cast_value(value, :integer) do
+      {:ok, n} when n >= min and n <= max -> {:ok, n}
+      _other -> :error
+    end
+  end
+
   def cast_value(_value, _kind), do: :error
 
   @doc "Renders a value back to its XML attribute string."

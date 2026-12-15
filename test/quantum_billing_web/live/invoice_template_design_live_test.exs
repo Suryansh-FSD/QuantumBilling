@@ -349,6 +349,58 @@ defmodule QuantumBillingWeb.InvoiceTemplateDesignLiveTest do
       assert page.label_color == "#71717a"
     end
 
+    test "the newer typography controls are on the toolbar and save", %{
+      conn: conn,
+      template: template
+    } do
+      {:ok, view, _html} = open(conn, template)
+
+      for name <- ~w(body-weight heading-case heading-style label-size table-header) do
+        assert has_element?(view, ~s(#template-page-form [name="page[#{name}]"]))
+      end
+
+      assert has_element?(view, ~s(#template-page-form-font optgroup[label="Serif"]))
+      assert has_element?(view, ~s(#template-page-form-font option[value="inter"]))
+      assert has_element?(view, ~s(#template-page-form-heading-font option[value="match"]))
+      assert has_element?(view, ~s(#template-page-form-size option[value="20"]))
+      assert has_element?(view, ~s(#template-page-form-size option[value="8"]))
+
+      view
+      |> element("#template-page-form")
+      |> render_change(%{
+        "page" => %{
+          "font" => "charter",
+          "heading-font" => "geometric",
+          "base-font" => "17",
+          "body-weight" => "medium",
+          "heading-scale" => "xlarge",
+          "heading-case" => "upper",
+          "heading-style" => "italic",
+          "label-size" => "small",
+          "table-header" => "solid",
+          "size" => "A5",
+          "margin" => "6mm"
+        }
+      })
+
+      page = saved(template).page
+      assert page.font == "charter"
+      assert page.heading_font == "geometric"
+      assert page.base_font == 17
+      assert page.body_weight == "medium"
+      assert page.heading_scale == "xlarge"
+      assert page.heading_case == "upper"
+      assert page.heading_style == "italic"
+      assert page.label_size == "small"
+      assert page.table_header == "solid"
+      assert page.size == "A5"
+      assert page.margin == "6mm"
+
+      # The chosen values come back selected.
+      assert has_element?(view, ~s(#template-page-form-font option[value="charter"][selected]))
+      assert has_element?(view, "#template-page-form-heading-italic[checked]")
+    end
+
     test "clearing formatting puts the typography back", %{conn: conn, template: template} do
       {:ok, view, _html} = open(conn, template)
 

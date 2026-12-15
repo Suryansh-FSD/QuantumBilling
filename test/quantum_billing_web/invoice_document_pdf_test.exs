@@ -64,6 +64,16 @@ defmodule QuantumBillingWeb.InvoiceDocumentPdfTest do
       assert html =~ "<style"
     end
 
+    # A4 stays the default; a design on other paper prints on that paper.
+    test "prints on the design's paper size" do
+      assert InvoicePdfGenerator.generate_html(invoice()) =~ "@page { size: A4; margin: 12mm; }"
+
+      a5 = fn doc -> %{doc | page: %{doc.page | size: "A5"}} end
+
+      assert InvoicePdfGenerator.generate_html(invoice(), adapt: a5) =~
+               "@page { size: A5; margin: 12mm; }"
+    end
+
     test "leaves the print button out of a document meant for attaching" do
       assert InvoicePdfGenerator.generate_html(invoice()) =~ "Print / Save as PDF"
 

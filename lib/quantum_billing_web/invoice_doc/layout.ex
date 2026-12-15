@@ -14,6 +14,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.Layout do
   alias QuantumBillingWeb.InvoiceDoc.Block
   alias QuantumBillingWeb.InvoiceDoc.Catalog
   alias QuantumBillingWeb.InvoiceDoc.Document
+  alias QuantumBillingWeb.InvoiceDoc.Typefaces
 
   @version 1
 
@@ -25,18 +26,23 @@ defmodule QuantumBillingWeb.InvoiceDoc.Layout do
 
   # Defaults match the old output, so stored layouts render unchanged.
   @page_attrs [
-    {"size", :size, {:enum, ~w(A4 Letter)}, "A4"},
-    {"margin", :margin, {:enum, ~w(10mm 14mm 18mm 22mm)}, "14mm"},
-    {"base-font", :base_font, :integer, 12},
-    {"font", :font, {:enum, ~w(sans serif mono)}, "sans"},
+    {"size", :size, {:enum, ~w(A4 Letter A5 Legal)}, "A4"},
+    {"margin", :margin, {:enum, ~w(6mm 10mm 14mm 18mm 22mm 26mm)}, "14mm"},
+    {"base-font", :base_font, {:range, 8, 20}, 12},
+    {"font", :font, {:enum, Typefaces.keys()}, "sans"},
+    {"body-weight", :body_weight, {:enum, ~w(light regular medium)}, "regular"},
     {"line-height", :line_height, {:enum, ~w(tight normal relaxed)}, "normal"},
     {"letter-spacing", :letter_spacing, {:enum, ~w(tight normal wide)}, "normal"},
     {"paragraph-spacing", :paragraph_spacing, {:enum, ~w(tight normal relaxed)}, "normal"},
-    {"heading-font", :heading_font, {:enum, ~w(match sans serif mono)}, "match"},
+    {"heading-font", :heading_font, {:enum, ["match" | Typefaces.keys()]}, "match"},
     {"heading-weight", :heading_weight, {:enum, ~w(medium semibold bold)}, "semibold"},
-    {"heading-scale", :heading_scale, {:enum, ~w(small normal large)}, "normal"},
+    {"heading-scale", :heading_scale, {:enum, ~w(small normal large xlarge)}, "normal"},
+    {"heading-case", :heading_case, {:enum, ~w(normal upper small-caps)}, "normal"},
+    {"heading-style", :heading_style, {:enum, ~w(normal italic)}, "normal"},
     {"label-case", :label_case, {:enum, ~w(upper normal)}, "upper"},
+    {"label-size", :label_size, {:enum, ~w(small normal large)}, "normal"},
     {"table-density", :table_density, {:enum, ~w(compact normal relaxed)}, "normal"},
+    {"table-header", :table_header, {:enum, ~w(plain shaded tinted solid)}, "plain"},
     {"numerals", :numerals, {:enum, ~w(proportional tabular)}, "proportional"},
     {"text-color", :text_color, :color, "#18181b"},
     {"heading-color", :heading_color, {:enum, ~w(text accent)}, "text"},
