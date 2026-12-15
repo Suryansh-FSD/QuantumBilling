@@ -39,7 +39,8 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
 
       assert has_element?(view, "#client-panel #client-form")
       assert has_element?(view, "#clients-draft", "Untitled")
-      assert has_element?(view, "#client-panel-title", "Untitled")
+      assert has_element?(view, ~s{#client-form #client-panel-name[name="client[name]"]})
+      assert has_element?(view, "#client-panel-name[placeholder=Untitled]")
       assert has_element?(view, "#client-save-status[data-status=draft]")
 
       for section <- ~w(general tax contact address terms) do
@@ -64,7 +65,18 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
       change_form(view, %{"name" => "Northwind"})
 
       assert has_element?(view, "#clients-draft", "Northwind")
-      assert has_element?(view, "#client-panel-title", "Northwind")
+      assert has_element?(view, "#client-panel-name[value=Northwind]")
+    end
+
+    test "the name is typed in the heading, and a cleared one is flagged there", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/clients/new")
+      refute has_element?(view, "#client-section-general input[name='client[name]']")
+
+      change_form(view, %{"name" => "Northwind"})
+      change_form(view, %{"name" => ""})
+
+      assert has_element?(view, "#client-panel-name.border-error")
+      assert has_element?(view, "#client-save-status[data-status=invalid]")
     end
 
     test "closing returns to the list and drops the draft", %{conn: conn} do
@@ -273,7 +285,7 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
                ~s{#client-form input[name="client[name]"][value="#{client.name}"]}
              )
 
-      assert has_element?(view, "#client-panel-title", client.name)
+      assert has_element?(view, ~s{#client-panel-name[value="#{client.name}"]})
       assert has_element?(view, "#client-panel-open[href='/clients/#{client.id}']")
       refute has_element?(view, "#clients-draft")
     end

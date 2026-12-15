@@ -172,28 +172,9 @@ defmodule QuantumBillingWeb.ClientFormComponent do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id={@id}>
-      <div class="flex items-start gap-2.5 px-4 pt-4 pb-3">
-        <.client_avatar name={blank_to(@name, "Untitled")} size="lg" />
-        <div class="min-w-0 flex-1">
-          <h2
-            id="client-panel-title"
-            class={[
-              "truncate text-base font-semibold leading-7",
-              blank?(@name) && "text-base-content/40"
-            ]}
-          >
-            {blank_to(@name, "Untitled")}
-          </h2>
-          <p class="flex items-center gap-1.5 text-xs text-base-content/50">
-            <span>{@client_type || "Client"}</span>
-            <span aria-hidden="true">·</span>
-            <span id="client-save-status" data-status={@status} class={status_class(@status)}>
-              {status_text(@status)}
-            </span>
-          </p>
-        </div>
-
+    <div id={@id} class="relative">
+      <%!-- Its toggle is a checkbox: outside the form, so opening the tips doesn't autosave. --%>
+      <div class="absolute top-4 right-4 z-10">
         <.help_popover id="client-help" label="Tips for adding a client">
           <ul class="space-y-2.5">
             <li :for={tip <- tips()} class="flex gap-2 text-base-content/60">
@@ -204,20 +185,6 @@ defmodule QuantumBillingWeb.ClientFormComponent do
         </.help_popover>
       </div>
 
-      <div class="flex h-9 items-end gap-4 border-b border-base-300 px-4 text-sm">
-        <span class="flex h-full items-center gap-1.5 border-b-2 border-base-content font-medium">
-          <.icon name="hero-home" class="size-3.5" /> Home
-        </span>
-        <.link
-          :if={@client.id}
-          id="client-panel-open"
-          navigate={~p"/clients/#{@client.id}"}
-          class="flex h-full items-center gap-1.5 border-b-2 border-transparent text-base-content/55 transition-colors hover:text-base-content"
-        >
-          <.icon name="hero-document-text" class="size-3.5" /> Invoices & details
-        </.link>
-      </div>
-
       <.form
         :let={f}
         for={@form}
@@ -225,322 +192,357 @@ defmodule QuantumBillingWeb.ClientFormComponent do
         phx-change="autosave"
         phx-submit="done"
         phx-target={@myself}
-        class="px-2 pb-24"
       >
-        <.panel_section id="client-section-general" title="General" icon="hero-building-office">
-          <.field
-            field={f[:client_type]}
-            label="Client type"
-            type="select"
-            layout="row"
-            required
-            options={Clients.client_types()}
-          />
-          <.field
-            field={f[:name]}
-            label="Name"
-            layout="row"
-            required
-            placeholder="Client name"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:display_name]}
-            label="Display name"
-            layout="row"
-            placeholder="Optional"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:legal_name]}
-            label="Legal name"
-            layout="row"
-            placeholder="If different"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:business_type]}
-            label="Business type"
-            type="select"
-            layout="row"
-            prompt="Empty"
-            options={Clients.business_types()}
-          />
-          <.field
-            field={f[:category]}
-            label="Category"
-            type="select"
-            layout="row"
-            prompt="Empty"
-            options={Clients.categories()}
-          />
-        </.panel_section>
+        <div class="flex items-start gap-2.5 px-4 pt-4 pr-12 pb-3">
+          <.client_avatar name={blank_to(@name, "Untitled")} size="lg" />
+          <div class="min-w-0 flex-1">
+            <%!-- The name is typed in the heading itself, as in a record page. --%>
+            <div class="-ml-1.5 [&_.fieldset]:mb-0 [&_.fieldset]:gap-0.5 [&_.fieldset]:py-0">
+              <.input
+                field={f[:name]}
+                id="client-panel-name"
+                placeholder="Untitled"
+                aria-label="Client name"
+                autocomplete="off"
+                required
+                phx-debounce="blur"
+                phx-mounted={is_nil(@client.id) && JS.focus()}
+                class="h-7 w-full truncate rounded-field border border-transparent bg-transparent px-1.5 text-base font-semibold leading-7 text-base-content transition-colors placeholder:text-base-content/40 hover:bg-base-200 focus:border-primary focus:bg-base-100 focus:outline-none"
+                error_class="border-error focus:border-error"
+              />
+            </div>
+            <p class="flex items-center gap-1.5 text-xs text-base-content/50">
+              <span>{@client_type || "Client"}</span>
+              <span aria-hidden="true">·</span>
+              <span id="client-save-status" data-status={@status} class={status_class(@status)}>
+                {status_text(@status)}
+              </span>
+            </p>
+          </div>
+        </div>
 
-        <.panel_section id="client-section-tax" title="Tax" icon="hero-identification">
-          <%= if @vat? do %>
+        <div class="flex h-9 items-end gap-4 border-b border-base-300 px-4 text-sm">
+          <span class="flex h-full items-center gap-1.5 border-b-2 border-base-content font-medium">
+            <.icon name="hero-home" class="size-3.5" /> Home
+          </span>
+          <.link
+            :if={@client.id}
+            id="client-panel-open"
+            navigate={~p"/clients/#{@client.id}"}
+            class="flex h-full items-center gap-1.5 border-b-2 border-transparent text-base-content/55 transition-colors hover:text-base-content"
+          >
+            <.icon name="hero-document-text" class="size-3.5" /> Invoices & details
+          </.link>
+        </div>
+
+        <div class="px-2 pb-24">
+          <.panel_section id="client-section-general" title="General" icon="hero-building-office">
             <.field
-              field={f[:country]}
-              label="Country"
+              field={f[:client_type]}
+              label="Client type"
               type="select"
               layout="row"
               required
-              options={@country_options}
+              options={Clients.client_types()}
             />
             <.field
-              field={f[:tax_number]}
-              label="VAT No. / TRN"
+              field={f[:display_name]}
+              label="Display name"
               layout="row"
               placeholder="Optional"
-              hint="Checked against the country's format."
               phx-debounce="blur"
             />
-          <% else %>
             <.field
-              field={f[:gstin]}
-              label="GSTIN"
+              field={f[:legal_name]}
+              label="Legal name"
               layout="row"
-              required={@gstin_required?}
-              placeholder={if @gstin_required?, do: "15 characters", else: "Not applicable"}
-              hint={if @gstin_required?, do: "The PAN is embedded in it."}
-              disabled={not @gstin_required?}
+              placeholder="If different"
               phx-debounce="blur"
             />
             <.field
-              field={f[:pan]}
-              label="PAN"
+              field={f[:business_type]}
+              label="Business type"
+              type="select"
+              layout="row"
+              prompt="Empty"
+              options={Clients.business_types()}
+            />
+            <.field
+              field={f[:category]}
+              label="Category"
+              type="select"
+              layout="row"
+              prompt="Empty"
+              options={Clients.categories()}
+            />
+          </.panel_section>
+
+          <.panel_section id="client-section-tax" title="Tax" icon="hero-identification">
+            <%= if @vat? do %>
+              <.field
+                field={f[:country]}
+                label="Country"
+                type="select"
+                layout="row"
+                required
+                options={@country_options}
+              />
+              <.field
+                field={f[:tax_number]}
+                label="VAT No. / TRN"
+                layout="row"
+                placeholder="Optional"
+                hint="Checked against the country's format."
+                phx-debounce="blur"
+              />
+            <% else %>
+              <.field
+                field={f[:gstin]}
+                label="GSTIN"
+                layout="row"
+                required={@gstin_required?}
+                placeholder={if @gstin_required?, do: "15 characters", else: "Not applicable"}
+                hint={if @gstin_required?, do: "The PAN is embedded in it."}
+                disabled={not @gstin_required?}
+                phx-debounce="blur"
+              />
+              <.field
+                field={f[:pan]}
+                label="PAN"
+                layout="row"
+                placeholder="Empty"
+                phx-debounce="blur"
+              />
+            <% end %>
+          </.panel_section>
+
+          <.panel_section id="client-section-contact" title="Contact" icon="hero-phone">
+            <div class="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-x-2">
+              <label for={f[:phone].id} class="flex min-h-8 items-center text-sm text-base-content/55">
+                Phone<span class="ml-0.5 text-error">*</span>
+              </label>
+              <div class="flex min-w-0 gap-1 [&_.fieldset]:mb-0 [&_.fieldset]:gap-0.5 [&_.fieldset]:py-0">
+                <div class="w-24 shrink-0">
+                  <.input
+                    field={f[:phone_country_code]}
+                    type="select"
+                    options={Clients.country_codes()}
+                    aria-label="Country code"
+                    class="h-8 w-full cursor-pointer appearance-none rounded-field border border-transparent bg-transparent px-2 pr-6 text-sm transition-colors hover:bg-base-200 focus:border-primary focus:bg-base-100 focus:outline-none"
+                  />
+                </div>
+                <div class="min-w-0 flex-1">
+                  <.input
+                    field={f[:phone]}
+                    placeholder="Phone number"
+                    phx-debounce="blur"
+                    class={[
+                      "h-8 w-full rounded-field border bg-transparent px-2 text-sm transition-colors placeholder:text-base-content/35 hover:bg-base-200 focus:border-primary focus:bg-base-100 focus:outline-none",
+                      f[:phone].errors == [] && "border-transparent"
+                    ]}
+                    error_class="border-error focus:border-error"
+                  />
+                </div>
+              </div>
+            </div>
+            <.field
+              field={f[:email]}
+              label="Email"
+              type="email"
               layout="row"
               placeholder="Empty"
               phx-debounce="blur"
             />
-          <% end %>
-        </.panel_section>
+          </.panel_section>
 
-        <.panel_section id="client-section-contact" title="Contact" icon="hero-phone">
-          <div class="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-x-2">
-            <label for={f[:phone].id} class="flex min-h-8 items-center text-sm text-base-content/55">
-              Phone<span class="ml-0.5 text-error">*</span>
-            </label>
-            <div class="flex min-w-0 gap-1 [&_.fieldset]:mb-0 [&_.fieldset]:gap-0.5 [&_.fieldset]:py-0">
-              <div class="w-24 shrink-0">
-                <.input
-                  field={f[:phone_country_code]}
-                  type="select"
-                  options={Clients.country_codes()}
-                  aria-label="Country code"
-                  class="h-8 w-full cursor-pointer appearance-none rounded-field border border-transparent bg-transparent px-2 pr-6 text-sm transition-colors hover:bg-base-200 focus:border-primary focus:bg-base-100 focus:outline-none"
-                />
-              </div>
-              <div class="min-w-0 flex-1">
-                <.input
-                  field={f[:phone]}
-                  placeholder="Phone number"
-                  phx-debounce="blur"
-                  class={[
-                    "h-8 w-full rounded-field border bg-transparent px-2 text-sm transition-colors placeholder:text-base-content/35 hover:bg-base-200 focus:border-primary focus:bg-base-100 focus:outline-none",
-                    f[:phone].errors == [] && "border-transparent"
-                  ]}
-                  error_class="border-error focus:border-error"
-                />
-              </div>
-            </div>
-          </div>
-          <.field
-            field={f[:email]}
-            label="Email"
-            type="email"
-            layout="row"
-            placeholder="Empty"
-            phx-debounce="blur"
-          />
-        </.panel_section>
-
-        <.panel_section id="client-section-address" title="Billing address" icon="hero-map-pin">
-          <.field
-            field={f[:billing_line1]}
-            label="Address 1"
-            layout="row"
-            required
-            placeholder="Street, building"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:billing_line2]}
-            label="Address 2"
-            layout="row"
-            placeholder="Optional"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:billing_city]}
-            label="City"
-            layout="row"
-            required
-            placeholder="Empty"
-            phx-debounce="blur"
-          />
-          <%= if @vat? do %>
+          <.panel_section id="client-section-address" title="Billing address" icon="hero-map-pin">
             <.field
-              field={f[:billing_state]}
+              field={f[:billing_line1]}
+              label="Address 1"
+              layout="row"
+              required
+              placeholder="Street, building"
+              phx-debounce="blur"
+            />
+            <.field
+              field={f[:billing_line2]}
+              label="Address 2"
+              layout="row"
+              placeholder="Optional"
+              phx-debounce="blur"
+            />
+            <.field
+              field={f[:billing_city]}
+              label="City"
+              layout="row"
+              required
+              placeholder="Empty"
+              phx-debounce="blur"
+            />
+            <%= if @vat? do %>
+              <.field
+                field={f[:billing_state]}
+                label="State / Region"
+                layout="row"
+                placeholder="Optional"
+                phx-debounce="blur"
+              />
+              <.field
+                field={f[:billing_pin]}
+                label="Postal code"
+                layout="row"
+                placeholder="Optional"
+                phx-debounce="blur"
+              />
+            <% else %>
+              <.field
+                field={f[:billing_state]}
+                label="State"
+                type="select"
+                layout="row"
+                required
+                prompt="Select state"
+                options={EWayBillForm.states()}
+              />
+              <.field
+                field={f[:billing_pin]}
+                label="PIN code"
+                layout="row"
+                required
+                placeholder="Empty"
+                phx-debounce="blur"
+              />
+            <% end %>
+
+            <label class="ml-[8.5rem] flex min-h-8 w-fit cursor-pointer items-center gap-2 pl-4 text-sm text-base-content/70">
+              <input type="hidden" name="client[shipping_same_as_billing]" value="false" />
+              <input
+                type="checkbox"
+                id="client-same-address"
+                name="client[shipping_same_as_billing]"
+                value="true"
+                checked={@same_address?}
+                class="size-3.5 accent-primary"
+              /> Ship to the billing address
+            </label>
+          </.panel_section>
+
+          <.panel_section
+            :if={not @same_address?}
+            id="client-section-shipping"
+            title="Shipping address"
+            icon="hero-truck"
+          >
+            <.field
+              field={f[:shipping_line1]}
+              label="Address 1"
+              layout="row"
+              placeholder="Street, building"
+              phx-debounce="blur"
+            />
+            <.field
+              field={f[:shipping_line2]}
+              label="Address 2"
+              layout="row"
+              placeholder="Optional"
+              phx-debounce="blur"
+            />
+            <.field
+              field={f[:shipping_city]}
+              label="City"
+              layout="row"
+              placeholder="Empty"
+              phx-debounce="blur"
+            />
+            <.field
+              :if={@vat?}
+              field={f[:shipping_state]}
               label="State / Region"
               layout="row"
-              placeholder="Optional"
+              placeholder="Empty"
               phx-debounce="blur"
             />
             <.field
-              field={f[:billing_pin]}
-              label="Postal code"
-              layout="row"
-              placeholder="Optional"
-              phx-debounce="blur"
-            />
-          <% else %>
-            <.field
-              field={f[:billing_state]}
+              :if={not @vat?}
+              field={f[:shipping_state]}
               label="State"
               type="select"
               layout="row"
-              required
               prompt="Select state"
               options={EWayBillForm.states()}
             />
             <.field
-              field={f[:billing_pin]}
-              label="PIN code"
+              field={f[:shipping_pin]}
+              label={if @vat?, do: "Postal code", else: "PIN code"}
               layout="row"
-              required
               placeholder="Empty"
               phx-debounce="blur"
             />
-          <% end %>
+          </.panel_section>
 
-          <label class="ml-[8.5rem] flex min-h-8 w-fit cursor-pointer items-center gap-2 pl-4 text-sm text-base-content/70">
-            <input type="hidden" name="client[shipping_same_as_billing]" value="false" />
-            <input
-              type="checkbox"
-              id="client-same-address"
-              name="client[shipping_same_as_billing]"
-              value="true"
-              checked={@same_address?}
-              class="size-3.5 accent-primary"
-            /> Ship to the billing address
-          </label>
-        </.panel_section>
+          <.custom_fields_section
+            id="client-custom-fields"
+            form={f}
+            definitions={@custom_definitions}
+            object="client"
+            current_scope={@current_scope}
+            grid_class="grid grid-cols-1 gap-3 sm:grid-cols-2"
+            debounce="blur"
+            class="border-t border-base-300 px-2 py-3"
+          />
 
-        <.panel_section
-          :if={not @same_address?}
-          id="client-section-shipping"
-          title="Shipping address"
-          icon="hero-truck"
-        >
-          <.field
-            field={f[:shipping_line1]}
-            label="Address 1"
-            layout="row"
-            placeholder="Street, building"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:shipping_line2]}
-            label="Address 2"
-            layout="row"
-            placeholder="Optional"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:shipping_city]}
-            label="City"
-            layout="row"
-            placeholder="Empty"
-            phx-debounce="blur"
-          />
-          <.field
-            :if={@vat?}
-            field={f[:shipping_state]}
-            label="State / Region"
-            layout="row"
-            placeholder="Empty"
-            phx-debounce="blur"
-          />
-          <.field
-            :if={not @vat?}
-            field={f[:shipping_state]}
-            label="State"
-            type="select"
-            layout="row"
-            prompt="Select state"
-            options={EWayBillForm.states()}
-          />
-          <.field
-            field={f[:shipping_pin]}
-            label={if @vat?, do: "Postal code", else: "PIN code"}
-            layout="row"
-            placeholder="Empty"
-            phx-debounce="blur"
-          />
-        </.panel_section>
-
-        <.custom_fields_section
-          id="client-custom-fields"
-          form={f}
-          definitions={@custom_definitions}
-          object="client"
-          current_scope={@current_scope}
-          grid_class="grid grid-cols-1 gap-3 sm:grid-cols-2"
-          debounce="blur"
-          class="border-t border-base-300 px-2 py-3"
-        />
-
-        <.panel_section
-          id="client-section-terms"
-          title="Trade terms"
-          icon="hero-banknotes"
-          open={false}
-        >
-          <.field
-            field={f[:credit_limit]}
-            label={"Credit limit (#{@currency_symbol})"}
-            type="money"
-            currency={@currency}
-            layout="row"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:payment_terms_days]}
-            label="Payment terms"
-            type="number"
-            min="0"
-            layout="row"
-            placeholder="Days"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:opening_balance]}
-            label={"Opening balance (#{@currency_symbol})"}
-            type="money"
-            currency={@currency}
-            layout="row"
-            phx-debounce="blur"
-          />
-          <.field
-            field={f[:notes]}
-            label="Notes"
-            type="textarea"
-            rows="3"
-            layout="row"
-            placeholder="Anything worth remembering about this client"
-            phx-debounce="blur"
-          />
-        </.panel_section>
-
-        <div class="sticky bottom-0 flex items-center justify-end gap-1.5 border-t border-base-300 bg-base-100 px-2 py-2">
-          <button
-            type="submit"
-            id="client-form-done"
-            phx-disable-with="Saving…"
-            class={action_button_class()}
+          <.panel_section
+            id="client-section-terms"
+            title="Trade terms"
+            icon="hero-banknotes"
+            open={false}
           >
-            <.icon name="hero-check" class="size-3.5" /> Done
-          </button>
+            <.field
+              field={f[:credit_limit]}
+              label={"Credit limit (#{@currency_symbol})"}
+              type="money"
+              currency={@currency}
+              layout="row"
+              phx-debounce="blur"
+            />
+            <.field
+              field={f[:payment_terms_days]}
+              label="Payment terms"
+              type="number"
+              min="0"
+              layout="row"
+              placeholder="Days"
+              phx-debounce="blur"
+            />
+            <.field
+              field={f[:opening_balance]}
+              label={"Opening balance (#{@currency_symbol})"}
+              type="money"
+              currency={@currency}
+              layout="row"
+              phx-debounce="blur"
+            />
+            <.field
+              field={f[:notes]}
+              label="Notes"
+              type="textarea"
+              rows="3"
+              layout="row"
+              placeholder="Anything worth remembering about this client"
+              phx-debounce="blur"
+            />
+          </.panel_section>
+
+          <div class="sticky bottom-0 flex items-center justify-end gap-1.5 border-t border-base-300 bg-base-100 px-2 py-2">
+            <button
+              type="submit"
+              id="client-form-done"
+              phx-disable-with="Saving…"
+              class={action_button_class()}
+            >
+              <.icon name="hero-check" class="size-3.5" /> Done
+            </button>
+          </div>
         </div>
       </.form>
     </div>
