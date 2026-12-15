@@ -365,10 +365,10 @@ defmodule QuantumBillingWeb.EWayBillsLive do
           <table id="e-way-bills" class="table table-fixed">
             <thead>
               <tr class={table_head_class()}>
-                <th class="w-12 text-center">#</th>
+                <th class="w-14 text-center">S.No</th>
 
                 <th class="w-36">
-                  <.sortable_th label="EWB No." field={:ewb_no} icon="hero-hashtag" />
+                  <.sortable_th label="EWB No." field={:ewb_no} />
                 </th>
 
                 <th class="w-32"><.col_head label="Document No." icon="hero-document-text" /></th>
@@ -387,7 +387,7 @@ defmodule QuantumBillingWeb.EWayBillsLive do
 
                 <th class="w-28"><.col_head label="Status" icon="hero-signal" /></th>
 
-                <th class="w-52"><span class="sr-only">Actions</span></th>
+                <th class="w-52"><.col_head label="Actions" icon="hero-cursor-arrow-rays" /></th>
               </tr>
             </thead>
 

@@ -401,7 +401,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
 
       <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
-          :if={@empty?}
+          :if={@empty? and @live_action != :new}
           class="flex-1 justify-center"
           icon="hero-document-text"
           title={
@@ -415,15 +415,15 @@ defmodule QuantumBillingWeb.InvoicesLive do
               else: "Try a different search term or status."
           }
         />
-        <div :if={not @empty?}>
+        <div :if={not @empty? or @live_action == :new}>
           <div class={@column_definitions != [] && "overflow-x-auto"}>
             <table class={["table table-fixed", @column_definitions != [] && "min-w-[64rem]"]}>
               <thead>
                 <tr class={table_head_class()}>
-                  <th class="w-12 text-center">#</th>
+                  <th class="w-14 text-center">S.No</th>
 
                   <th class="w-32">
-                    <.sortable_th label="Invoice" field={:seq} icon="hero-hashtag" />
+                    <.sortable_th label="Invoice" field={:seq} />
                   </th>
 
                   <th><.col_head label="Client" icon="hero-building-office" /></th>
@@ -449,7 +449,9 @@ defmodule QuantumBillingWeb.InvoicesLive do
 
                   <th class="w-44"><.col_head label="Status" icon="hero-signal" /></th>
 
-                  <th class="w-28"><span class="sr-only">Actions</span></th>
+                  <th class="w-28">
+                    <.col_head label="Actions" icon="hero-cursor-arrow-rays" />
+                  </th>
                 </tr>
               </thead>
 
@@ -565,6 +567,18 @@ defmodule QuantumBillingWeb.InvoicesLive do
                     </div>
                   </td>
                 </tr>
+
+                <.table_draft_row
+                  :if={@live_action == :new}
+                  id="invoices-draft"
+                  label="Untitled invoice"
+                  columns={8 + length(@column_definitions)}
+                />
+                <.table_add_row
+                  id="invoices-add-new"
+                  patch={~p"/invoices/new"}
+                  columns={8 + length(@column_definitions)}
+                />
               </tbody>
             </table>
           </div>
@@ -572,15 +586,8 @@ defmodule QuantumBillingWeb.InvoicesLive do
 
         <div
           :if={not @empty?}
-          class="mt-auto flex items-center justify-between border-t border-base-300 px-2 py-1.5"
+          class="mt-auto flex items-center justify-end border-t border-base-300 px-2 py-1.5"
         >
-          <.link
-            id="invoices-add-new"
-            patch={~p"/invoices/new"}
-            class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
-          >
-            <.icon name="hero-plus" class="size-3.5" /> Add New
-          </.link>
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>

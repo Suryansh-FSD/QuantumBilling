@@ -294,7 +294,7 @@ defmodule QuantumBillingWeb.RecurringLive do
                 <th><.col_head label="Next Run Date" icon="hero-calendar" /></th>
                 <th><.col_head label="Auto-Email PDF" icon="hero-envelope" /></th>
                 <th><.col_head label="Status" icon="hero-signal" /></th>
-                <th><span class="sr-only">Actions</span></th>
+                <th><.col_head label="Actions" icon="hero-cursor-arrow-rays" /></th>
               </tr>
             </thead>
             <tbody>

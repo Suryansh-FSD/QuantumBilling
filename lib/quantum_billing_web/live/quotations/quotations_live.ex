@@ -358,7 +358,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
 
       <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
-          :if={@empty?}
+          :if={@empty? and @live_action != :new}
           class="flex-1 justify-center"
           icon="hero-clipboard-document-list"
           title={if @filtered?, do: "No quotations match", else: "Add your first Quotation"}
@@ -376,12 +376,12 @@ defmodule QuantumBillingWeb.QuotationsLive do
           </:action>
         </.empty_state>
 
-        <div :if={not @empty?} class="overflow-x-auto">
+        <div :if={not @empty? or @live_action == :new} class="overflow-x-auto">
           <table class="table table-fixed min-w-[52rem]">
             <thead>
               <tr class={table_head_class()}>
                 <th class="w-36">
-                  <.sortable_th label="Quotation" field={:number} icon="hero-hashtag" />
+                  <.sortable_th label="Quotation" field={:number} />
                 </th>
                 <th>
                   <.sortable_th label="Client" field={:client} icon="hero-building-office" />
@@ -396,7 +396,9 @@ defmodule QuantumBillingWeb.QuotationsLive do
                   <.sortable_th label="Amount" field={:amount} icon="hero-banknotes" />
                 </th>
                 <th class="w-36"><.col_head label="Status" icon="hero-signal" /></th>
-                <th class="w-24"><span class="sr-only">Actions</span></th>
+                <th class="w-28">
+                  <.col_head label="Actions" icon="hero-cursor-arrow-rays" />
+                </th>
               </tr>
             </thead>
 
@@ -483,20 +485,24 @@ defmodule QuantumBillingWeb.QuotationsLive do
                 </td>
               </tr>
             </tbody>
+            <%!-- Outside the stream, so these stay below the entries. --%>
+            <tbody id="quotations-tail">
+              <.table_draft_row
+                :if={@live_action == :new}
+                id="quotations-draft"
+                label="Untitled quotation"
+                columns={7}
+                serial={false}
+              />
+              <.table_add_row id="quotations-add-new" patch={~p"/quotations/new"} columns={7} />
+            </tbody>
           </table>
         </div>
 
         <div
           :if={not @empty?}
-          class="mt-auto flex items-center justify-between border-t border-base-300 px-2 py-1.5"
+          class="mt-auto flex items-center justify-end border-t border-base-300 px-2 py-1.5"
         >
-          <.link
-            id="quotations-add-new"
-            patch={~p"/quotations/new"}
-            class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
-          >
-            <.icon name="hero-plus" class="size-3.5" /> Add New
-          </.link>
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>

@@ -43,14 +43,16 @@ defmodule QuantumBillingWeb.SharedComponents do
   @avatar_class "flex size-7 items-center justify-center rounded-full text-2xs font-semibold"
 
   # Twenty's grid: 32px rows, hairlines between every cell, quiet sentence-case
-  # headers. The arbitrary variants outrank daisyUI's .table padding.
+  # headers. The arbitrary variants outrank daisyUI's .table padding. The
+  # tables use separate borders, so a `<tr>` border never paints: every line
+  # sits on the cells, and daisyUI's last-row exception is overridden.
   @table_head_class "border-b border-base-300 bg-(--qb-head-bg) text-sm font-normal " <>
                       "text-base-content/60 [&>th]:h-8 [&>th]:px-2 [&>th]:py-0 " <>
-                      "[&>th]:border-r [&>th]:border-base-300 [&>th:last-child]:border-r-0"
+                      "[&>th]:border-r [&>th]:border-b [&>th]:border-base-300 [&>th:last-child]:border-r-0"
 
   @table_row_class "border-b border-base-300 text-sm transition-colors " <>
                      "hover:bg-(--qb-row-hover) [&>td]:h-8 [&>td]:px-2 [&>td]:py-0 " <>
-                     "[&>td]:border-r [&>td]:border-base-300 [&>td:last-child]:border-r-0"
+                     "[&>td]:border-r [&>td]:border-b [&>td]:border-base-300 [&>td:last-child]:border-r-0"
 
   @doc "The small blue call-to-action button used in page headers (Twenty's + Create)."
   def action_button_class, do: @action_button_class
@@ -516,6 +518,56 @@ defmodule QuantumBillingWeb.SharedComponents do
   end
 
   @doc """
+  Twenty's `+ Add New` row: one full-width cell directly under the last entry.
+  The id goes on the link, so tests and keyboard users reach it directly.
+  """
+  attr :id, :string, required: true
+  attr :patch, :string, required: true
+  attr :columns, :integer, required: true, doc: "how many columns the table has"
+  attr :label, :string, default: "Add New"
+
+  def table_add_row(assigns) do
+    ~H"""
+    <tr data-extra-row class="text-sm transition-colors hover:bg-(--qb-row-hover)">
+      <td colspan={@columns} class="h-8 border-b border-base-300 p-0">
+        <.link
+          id={@id}
+          patch={@patch}
+          class="flex h-8 w-full items-center gap-1.5 px-3 text-base-content/50 transition-colors hover:text-base-content"
+        >
+          <.icon name="hero-plus" class="size-3.5" /> {@label}
+        </.link>
+      </td>
+    </tr>
+    """
+  end
+
+  @doc """
+  The highlighted placeholder row for a record that is being created in the
+  side panel. It sits right above `table_add_row/1`, where the click happened.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :columns, :integer, required: true, doc: "how many columns the table has"
+  attr :serial, :boolean, default: true, doc: "whether the first column is the S.No"
+
+  def table_draft_row(assigns) do
+    assigns = assign(assigns, :rest, assigns.columns - if(assigns.serial, do: 2, else: 1))
+
+    ~H"""
+    <tr id={@id} class={[table_row_class(), "bg-primary/5"]}>
+      <td :if={@serial} class="text-center text-primary">
+        <.icon name="hero-plus" class="size-3.5" />
+      </td>
+      <td class="outline-1 -outline-offset-1 outline-primary/50">
+        <span class="block truncate font-medium text-base-content/40">{@label}</span>
+      </td>
+      <td :for={_ <- 1..@rest//1}></td>
+    </tr>
+    """
+  end
+
+  @doc """
   The bar between the page title and a list, as in Twenty: the view's name and
   record count on the left; search, filters and an Options menu on the right.
   """
@@ -863,8 +915,10 @@ defmodule QuantumBillingWeb.SharedComponents do
           let card = footer
           while (card && !card.querySelector("tbody")) card = card.parentElement
           const tbody = card && card.querySelector("tbody")
-          const row = tbody && tbody.querySelector("tr")
+          const row = card && card.querySelector("tbody tr")
           if (!main || !row || row.offsetHeight === 0) return
+          // Rows that aren't entries, like + Add New, take a row's room too.
+          const extra = card.querySelectorAll("tr[data-extra-row]").length
 
           const px = (el, prop) => parseFloat(getComputedStyle(el)[prop]) || 0
           const top =
@@ -876,7 +930,8 @@ defmodule QuantumBillingWeb.SharedComponents do
             px(card, "paddingBottom") -
             px(card, "borderBottomWidth")
 
-          const rows = Math.min(Math.max(Math.floor(available / row.offsetHeight), 5), 100)
+          const fit = Math.floor(available / row.offsetHeight) - extra
+          const rows = Math.min(Math.max(fit, 5), 100)
           if (rows !== this.sent) {
             this.sent = rows
             this.pushEvent("fit_rows", {rows})

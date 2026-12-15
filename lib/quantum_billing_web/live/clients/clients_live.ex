@@ -435,7 +435,7 @@ defmodule QuantumBillingWeb.ClientsLive do
             ]}>
               <thead>
                 <tr class={table_head_class()}>
-                  <th class="w-12 text-center">#</th>
+                  <th class="w-14 text-center">S.No</th>
 
                   <th>
                     <.sortable_th label="Client Name" field={:name} icon="hero-building-office" />
@@ -464,35 +464,13 @@ defmodule QuantumBillingWeb.ClientsLive do
 
                   <th class="w-28"><.col_head label="Status" icon="hero-signal" /></th>
 
-                  <th class="w-28"><span class="sr-only">Actions</span></th>
+                  <th class="w-28">
+                    <.col_head label="Actions" icon="hero-cursor-arrow-rays" />
+                  </th>
                 </tr>
               </thead>
 
               <tbody>
-                <tr :if={@live_action == :new} id="clients-draft" class={table_row_class()}>
-                  <td class="text-center text-primary">
-                    <.icon name="hero-plus" class="size-3.5" />
-                  </td>
-                  <td class="bg-primary/5 outline-1 -outline-offset-1 outline-primary/50">
-                    <div class="flex min-w-0 items-center gap-2">
-                      <.client_avatar name={blank_to(@draft_name, "Untitled")} />
-                      <span class={[
-                        "truncate font-medium",
-                        blank?(@draft_name) && "text-base-content/40"
-                      ]}>
-                        {blank_to(@draft_name, "Untitled")}
-                      </span>
-                    </div>
-                  </td>
-                  <td></td>
-                  <td></td>
-                  <td></td>
-                  <td></td>
-                  <td></td>
-                  <td :for={_definition <- @column_definitions}></td>
-                  <td></td>
-                  <td></td>
-                </tr>
                 <tr
                   :for={{row, index} <- Enum.with_index(@rows)}
                   id={"client-#{row.id}"}
@@ -725,22 +703,49 @@ defmodule QuantumBillingWeb.ClientsLive do
                     </div>
                   </td>
                 </tr>
+
+                <tr
+                  :if={@live_action == :new}
+                  id="clients-draft"
+                  class={[table_row_class(), "bg-primary/5"]}
+                >
+                  <td class="text-center text-primary">
+                    <.icon name="hero-plus" class="size-3.5" />
+                  </td>
+                  <td class="bg-primary/5 outline-1 -outline-offset-1 outline-primary/50">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <.client_avatar name={blank_to(@draft_name, "Untitled")} />
+                      <span class={[
+                        "truncate font-medium",
+                        blank?(@draft_name) && "text-base-content/40"
+                      ]}>
+                        {blank_to(@draft_name, "Untitled")}
+                      </span>
+                    </div>
+                  </td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td :for={_definition <- @column_definitions}></td>
+                  <td></td>
+                  <td></td>
+                </tr>
+                <.table_add_row
+                  id="clients-add-new"
+                  patch={~p"/clients/new"}
+                  columns={9 + length(@column_definitions)}
+                />
               </tbody>
             </table>
           </div>
         </div>
 
         <div
-          :if={not @empty? or @live_action == :new}
-          class="mt-auto flex items-center justify-between border-t border-base-300 px-2 py-1.5"
+          :if={not @empty?}
+          class="mt-auto flex items-center justify-end border-t border-base-300 px-2 py-1.5"
         >
-          <.link
-            id="clients-add-new"
-            patch={~p"/clients/new"}
-            class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
-          >
-            <.icon name="hero-plus" class="size-3.5" /> Add New
-          </.link>
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>

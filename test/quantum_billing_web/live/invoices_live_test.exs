@@ -237,7 +237,11 @@ defmodule QuantumBillingWeb.InvoicesLiveTest do
 
   describe "rows that fit the screen" do
     defp row_count(view) do
-      view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("tbody tr") |> Enum.count()
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("tbody tr[id^=invoice-]")
+      |> Enum.count()
     end
 
     setup do
