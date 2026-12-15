@@ -159,12 +159,13 @@ defmodule QuantumBillingWeb.BinLiveTest do
     assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(build_conn(), ~p"/bin")
   end
 
-  test "sits in the sidebar, immediately before Settings", %{conn: conn} do
+  # Settings sits in the quick row above the list, so Bin closes the Workspace list.
+  test "sits last in the sidebar's Workspace list", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/bin")
 
-    assert has_element?(view, ~s|nav a[href="/bin"]|, "Bin")
-    assert has_element?(view, ~s|nav li:has(a[href="/bin"]) + li a[href="/settings/company"]|)
-    refute has_element?(view, ~s|nav li:has(a[href="/settings/company"]) + li a[href="/bin"]|)
+    assert has_element?(view, ~s|#main-nav a[href="/bin"]|, "Bin")
+    assert has_element?(view, ~s|#main-nav li:last-child a[href="/bin"]|)
+    assert has_element?(view, ~s|#sidebar-quick a[href="/settings/company"]|)
   end
 
   describe "staff" do

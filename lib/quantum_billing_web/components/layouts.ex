@@ -61,21 +61,25 @@ defmodule QuantumBillingWeb.Layouts do
         class="fixed inset-0 z-30 hidden bg-base-content/30 backdrop-blur-[1px] drawer-open:block lg:drawer-open:hidden"
       />
 
-      <%!-- Wide: a column that collapses to an icon rail (data-sidebar on html). Narrow: a drawer (data-drawer). --%>
+      <%!-- Wide: a column that collapses to an icon rail (data-sidebar on html). Narrow: a drawer (data-drawer).
+           Like Twenty, it shares the page's grey; menus may spill over the content, so nothing clips. --%>
       <aside
         id="app-sidebar"
         class={[
-          "fixed inset-y-0 left-0 z-40 h-dvh w-56 shrink-0 -translate-x-full overflow-hidden",
-          "border-r border-base-300 bg-base-100 shadow-xl drawer-open:translate-x-0",
-          "transition-[width,translate,border-color] duration-200 ease-out motion-reduce:transition-none",
+          "fixed inset-y-0 left-0 z-40 h-dvh w-56 shrink-0 -translate-x-full",
+          "bg-base-200 drawer-open:translate-x-0 drawer-open:shadow-xl",
+          "transition-[width,translate] duration-200 ease-out motion-reduce:transition-none",
           "lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none",
-          "lg:sidebar-collapsed:w-14 lg:sidebar-collapsed:overflow-visible"
+          "lg:sidebar-collapsed:w-14"
         ]}
       >
-        <div class="flex h-full w-56 flex-col lg:sidebar-collapsed:w-14">
-          <div class="flex items-center justify-between gap-2 py-3 pl-4 pr-2.5 lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0">
-            <.brand_mark class="lg:sidebar-collapsed:hidden" />
-            <%!-- Rail top: the brand icon turns into an open button on hover. --%>
+        <div class="flex h-full w-full min-w-0 flex-col">
+          <%!-- The business, and the button that folds the sidebar away. --%>
+          <div class="relative flex items-center gap-1 px-2 pb-1 pt-2.5 lg:sidebar-collapsed:justify-center">
+            <div class="min-w-0 flex-1 lg:sidebar-collapsed:hidden">
+              <.business_switcher scope={@current_scope} />
+            </div>
+            <%!-- Rail top: the business tile turns into an open button on hover. --%>
             <button
               type="button"
               id="sidebar-rail-expand"
@@ -83,9 +87,11 @@ defmodule QuantumBillingWeb.Layouts do
               aria-label="Open sidebar"
               title="Open sidebar"
               aria-controls="app-sidebar"
-              class="group/rail hidden size-8 items-center justify-center rounded-field text-base-content hover:bg-base-200 lg:sidebar-collapsed:flex"
+              class="group/rail hidden size-8 items-center justify-center rounded-field hover:bg-base-content/[0.05] lg:sidebar-collapsed:flex"
             >
-              <.icon name="hero-receipt-percent" class="size-5 group-hover/rail:hidden" />
+              <span class="group-hover/rail:hidden">
+                <.business_tile scope={@current_scope} />
+              </span>
               <.icon
                 name="hero-chevron-double-right"
                 class="hidden size-4 text-base-content/60 group-hover/rail:block"
@@ -98,15 +104,157 @@ defmodule QuantumBillingWeb.Layouts do
               aria-label="Close sidebar"
               title="Close sidebar"
               aria-controls="app-sidebar"
-              class="flex size-7 shrink-0 items-center justify-center rounded-field text-base-content/45 hover:bg-base-200 hover:text-base-content lg:sidebar-collapsed:hidden"
+              class="flex size-7 shrink-0 items-center justify-center rounded-field text-base-content/45 transition-colors hover:bg-base-content/[0.05] hover:text-base-content lg:sidebar-collapsed:hidden"
             >
               <.icon name="hero-chevron-double-left" class="size-4" />
             </button>
           </div>
+
+          <%!-- Quick row: Home, the notifications bell and Settings. --%>
+          <div
+            :if={@current_scope && @current_scope.user}
+            id="sidebar-quick"
+            class="relative flex items-center gap-1 px-2 pb-1 lg:sidebar-collapsed:flex-col"
+          >
+            <.link
+              :if={business_chosen?(@current_scope)}
+              id="nav-dashboard"
+              navigate={~p"/dashboard"}
+              title="Dashboard"
+              aria-current={if(@active_nav == :dashboard, do: "page")}
+              class={[
+                "flex h-7 min-w-0 flex-1 items-center gap-2 rounded-field px-2 text-sm transition-colors",
+                "lg:sidebar-collapsed:w-8 lg:sidebar-collapsed:flex-none lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0",
+                if(@active_nav == :dashboard,
+                  do: "bg-base-content/[0.06] font-medium",
+                  else: "hover:bg-base-content/[0.04]"
+                )
+              ]}
+            >
+              <.icon name="hero-home" class="size-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              <span class="truncate lg:sidebar-collapsed:sr-only">Home</span>
+            </.link>
+            <span :if={!business_chosen?(@current_scope)} class="flex-1" />
+
+            <%!-- Live feed from NotificationsHook. Absent outside a business. The
+                 wrapper is static so the panel lines up with the sidebar's edge. --%>
+            <div :if={business_chosen?(@current_scope)} class="dropdown static">
+              <div
+                tabindex="0"
+                role="button"
+                id="notifications-bell"
+                title="Notifications"
+                class="relative flex size-7 items-center justify-center rounded-field text-base-content/60 transition-colors hover:bg-base-content/[0.05] hover:text-base-content"
+                aria-label={notifications_label(@unread_count)}
+              >
+                <.icon name="hero-bell" class="size-4" />
+                <span
+                  :if={@unread_count > 0}
+                  class="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[0.625rem] font-semibold leading-4 text-white"
+                >
+                  {if @unread_count > 9, do: "9+", else: @unread_count}
+                </span>
+              </div>
+
+              <div
+                tabindex="0"
+                id="notifications-panel"
+                class="dropdown-content absolute left-2 top-full z-50 mt-1 w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-lg sm:w-96"
+              >
+                <div class="flex items-center justify-between border-b border-base-300 px-4 py-2.5">
+                  <span class="text-sm font-semibold tracking-tight">Notifications</span>
+                  <button
+                    :if={@unread_count > 0}
+                    type="button"
+                    id="notifications-mark-all"
+                    phx-click="mark_all_notifications_read"
+                    class="text-xs text-base-content/60 transition-colors hover:text-base-content"
+                  >
+                    Mark all read
+                  </button>
+                </div>
+
+                <div :if={@notifications == []} class="px-4 py-8 text-center">
+                  <.icon name="hero-bell-slash" class="mx-auto size-5 text-base-content/30" />
+                  <p class="mt-2 text-sm text-base-content/60">Nothing new</p>
+                  <p class="mt-0.5 text-xs text-base-content/45">
+                    Invoices, payments and filing reminders land here.
+                  </p>
+                </div>
+
+                <ul
+                  :if={@notifications != []}
+                  class="max-h-96 divide-y divide-base-300 overflow-y-auto"
+                >
+                  <li :for={notification <- @notifications} id={"notification-#{notification.id}"}>
+                    <%!-- A button: the server marks it read, then navigates. --%>
+                    <button
+                      type="button"
+                      phx-click="open_notification"
+                      phx-value-id={notification.id}
+                      class={[
+                        "flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-base-200",
+                        is_nil(notification.read_at) && "bg-base-200/40"
+                      ]}
+                    >
+                      <span class={[
+                        "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
+                        notification_tone(notification.severity)
+                      ]}>
+                        <.icon name={notification_icon(notification.kind)} class="size-3.5" />
+                      </span>
+
+                      <span class="min-w-0 flex-1">
+                        <span class="flex items-baseline justify-between gap-2">
+                          <span class={[
+                            "truncate text-sm",
+                            if(is_nil(notification.read_at),
+                              do: "font-semibold",
+                              else: "font-medium text-base-content/70"
+                            )
+                          ]}>
+                            {notification.title}
+                          </span>
+                          <span class="shrink-0 text-xs text-base-content/45">
+                            {relative_time(notification.inserted_at)}
+                          </span>
+                        </span>
+
+                        <span
+                          :if={notification.body}
+                          class="mt-0.5 block text-xs text-base-content/60"
+                        >
+                          {notification.body}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <.link
+              id="nav-settings"
+              navigate={~p"/settings/company"}
+              title="Settings"
+              aria-label="Settings"
+              aria-current={if(@active_nav == :settings or @sidebar == :settings, do: "page")}
+              class={[
+                "flex size-7 shrink-0 items-center justify-center rounded-field transition-colors",
+                if(@active_nav == :settings or @sidebar == :settings,
+                  do: "bg-base-content/[0.06] text-base-content",
+                  else: "text-base-content/60 hover:bg-base-content/[0.05] hover:text-base-content"
+                )
+              ]}
+            >
+              <.icon name="hero-cog-6-tooth" class="size-4" />
+            </.link>
+          </div>
+
           <nav
             id={if(@sidebar == :settings, do: "settings-nav", else: "main-nav")}
             aria-label={if(@sidebar == :settings, do: "Settings", else: "Main")}
-            class="flex-1 overflow-y-auto px-2.5 pt-1 lg:sidebar-collapsed:px-2"
+            class="flex-1 overflow-y-auto px-2 pt-3 [scrollbar-width:thin]"
           >
             <%= cond do %>
               <% @layout_draft -> %>
@@ -114,8 +262,8 @@ defmodule QuantumBillingWeb.Layouts do
               <% @sidebar == :settings -> %>
                 <.settings_nav scope={@current_scope} active={@active_sub} />
               <% true -> %>
-                <p class={["px-3 pb-2 lg:sidebar-collapsed:hidden", micro_label_class()]}>Menu</p>
-                <ul class="space-y-0.5">
+                <p class={["pb-1", section_label_class()]}>Workspace</p>
+                <ul class="space-y-px">
                   <li :for={item <- @nav_items} class="group">
                     <.nav_link
                       id={"nav-#{item.key}"}
@@ -130,13 +278,13 @@ defmodule QuantumBillingWeb.Layouts do
             <% end %>
           </nav>
 
-          <div class="border-t border-base-300 p-2.5 lg:sidebar-collapsed:p-2">
+          <div class="p-2">
             <div class="dropdown dropdown-top w-full">
               <div
                 tabindex="0"
                 role="button"
                 title={user_name(@current_scope)}
-                class="flex w-full items-center gap-2 rounded-field px-2 py-2 text-left hover:bg-base-200 lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0"
+                class="flex w-full items-center gap-2 rounded-field px-2 py-1.5 text-left transition-colors hover:bg-base-content/[0.05] lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0"
               >
                 <span class={["shrink-0 bg-base-300 text-base-content", avatar_class()]}>
                   {user_initials(@current_scope)}
@@ -208,114 +356,24 @@ defmodule QuantumBillingWeb.Layouts do
             </button>
           </div>
         </div>
-        <header class="sticky top-0 z-10 flex h-12 items-center justify-between gap-3 border-b border-base-300 bg-base-100 px-3">
-          <div class="flex min-w-0 items-center gap-1.5">
-            <button
-              type="button"
-              id="sidebar-expand"
-              phx-click={JS.dispatch("qb:toggle-sidebar")}
-              aria-label="Open sidebar"
-              title="Open sidebar"
-              aria-controls="app-sidebar"
-              class="flex size-7 shrink-0 items-center justify-center rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content lg:hidden"
-            >
-              <.icon name="hero-bars-3" class="size-4.5" />
-            </button>
-            <.business_switcher scope={@current_scope} />
-          </div>
-
-          <%!-- Live feed from NotificationsHook. Absent outside a business. --%>
-          <div :if={business_chosen?(@current_scope)} class="dropdown dropdown-end">
-            <div
-              tabindex="0"
-              role="button"
-              id="notifications-bell"
-              class="relative flex size-7 items-center justify-center rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content"
-              aria-label={notifications_label(@unread_count)}
-            >
-              <.icon name="hero-bell" class="size-4.5" />
-              <span
-                :if={@unread_count > 0}
-                class="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[0.625rem] font-semibold leading-4 text-white"
-              >
-                {if @unread_count > 9, do: "9+", else: @unread_count}
-              </span>
-            </div>
-
-            <div
-              tabindex="0"
-              id="notifications-panel"
-              class="dropdown-content z-20 mt-2 w-80 overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-lg sm:w-96"
-            >
-              <div class="flex items-center justify-between border-b border-base-300 px-4 py-2.5">
-                <span class="text-sm font-semibold tracking-tight">Notifications</span>
-                <button
-                  :if={@unread_count > 0}
-                  type="button"
-                  id="notifications-mark-all"
-                  phx-click="mark_all_notifications_read"
-                  class="text-xs text-base-content/60 transition-colors hover:text-base-content"
-                >
-                  Mark all read
-                </button>
-              </div>
-
-              <div :if={@notifications == []} class="px-4 py-8 text-center">
-                <.icon name="hero-bell-slash" class="mx-auto size-5 text-base-content/30" />
-                <p class="mt-2 text-sm text-base-content/60">Nothing new</p>
-                <p class="mt-0.5 text-xs text-base-content/45">
-                  Invoices, payments and filing reminders land here.
-                </p>
-              </div>
-
-              <ul
-                :if={@notifications != []}
-                class="max-h-96 divide-y divide-base-300 overflow-y-auto"
-              >
-                <li :for={notification <- @notifications} id={"notification-#{notification.id}"}>
-                  <%!-- A button: the server marks it read, then navigates. --%>
-                  <button
-                    type="button"
-                    phx-click="open_notification"
-                    phx-value-id={notification.id}
-                    class={[
-                      "flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-base-200",
-                      is_nil(notification.read_at) && "bg-base-200/40"
-                    ]}
-                  >
-                    <span class={[
-                      "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
-                      notification_tone(notification.severity)
-                    ]}>
-                      <.icon name={notification_icon(notification.kind)} class="size-3.5" />
-                    </span>
-
-                    <span class="min-w-0 flex-1">
-                      <span class="flex items-baseline justify-between gap-2">
-                        <span class={[
-                          "truncate text-sm",
-                          if(is_nil(notification.read_at),
-                            do: "font-semibold",
-                            else: "font-medium text-base-content/70"
-                          )
-                        ]}>
-                          {notification.title}
-                        </span>
-                        <span class="shrink-0 text-xs text-base-content/45">
-                          {relative_time(notification.inserted_at)}
-                        </span>
-                      </span>
-
-                      <span :if={notification.body} class="mt-0.5 block text-xs text-base-content/60">
-                        {notification.body}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              </ul>
-            </div>
-          </div>
-        </header>
+        <%!-- Narrow screens only: the sidebar is a drawer, opened from here. --%>
+        <div class="sticky top-0 z-10 flex h-11 items-center gap-2 border-b border-base-300 bg-base-100 px-3 lg:hidden">
+          <button
+            type="button"
+            id="sidebar-expand"
+            phx-click={JS.dispatch("qb:toggle-sidebar")}
+            aria-label="Open sidebar"
+            title="Open sidebar"
+            aria-controls="app-sidebar"
+            class="flex size-7 shrink-0 items-center justify-center rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content"
+          >
+            <.icon name="hero-bars-3" class="size-4.5" />
+          </button>
+          <.business_tile :if={business_chosen?(@current_scope)} scope={@current_scope} />
+          <span :if={business_chosen?(@current_scope)} class="truncate text-sm font-medium">
+            {@current_scope.business.name}
+          </span>
+        </div>
 
         <main
           id="main-content"
@@ -335,29 +393,28 @@ defmodule QuantumBillingWeb.Layouts do
   # Switching posts to a controller: only an HTTP response can write the session.
   defp business_switcher(assigns) do
     ~H"""
-    <div :if={@scope && @scope.user} class="dropdown">
+    <%!-- Static, so the menu lines up with the sidebar's header row rather than the button. --%>
+    <div :if={@scope && @scope.user} class="dropdown static block w-full min-w-0">
       <div
         tabindex="0"
         role="button"
         id="business-switcher"
         class={[
-          "flex max-w-64 items-center gap-2 rounded-field px-2 py-1 text-sm",
-          "transition-colors hover:bg-base-200"
+          "flex h-8 w-full min-w-0 items-center gap-2 rounded-field px-1.5 text-sm",
+          "transition-colors hover:bg-base-content/[0.05]"
         ]}
       >
-        <span class="flex size-6 shrink-0 items-center justify-center rounded-md bg-base-200 text-base-content/60">
-          <.icon name="hero-building-office-2" class="size-3.5" />
-        </span>
+        <.business_tile scope={@scope} />
         <span class="truncate font-medium">
           {if @scope.business, do: @scope.business.name, else: "Choose a business"}
         </span>
-        <.icon name="hero-chevron-up-down" class="size-4 shrink-0 text-base-content/45" />
+        <.icon name="hero-chevron-down" class="size-3.5 shrink-0 text-base-content/45" />
       </div>
 
       <div
         tabindex="0"
         id="business-switcher-menu"
-        class="dropdown-content z-20 mt-2 w-72 overflow-hidden rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg"
+        class="dropdown-content absolute left-2 top-full z-50 mt-1 w-72 max-w-[calc(100vw-1rem)] overflow-hidden rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg"
       >
         <p class={["px-2.5 pb-1.5 pt-1", micro_label_class()]}>Businesses</p>
         <ul class="max-h-80 space-y-0.5 overflow-y-auto">
@@ -405,6 +462,29 @@ defmodule QuantumBillingWeb.Layouts do
     """
   end
 
+  attr :scope, :any, required: true
+
+  # The business's initial on a coloured tile, like a workspace logo.
+  defp business_tile(assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      class="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[0.6875rem] font-semibold leading-none text-primary-content"
+    >
+      {business_initial(@scope)}
+    </span>
+    """
+  end
+
+  defp business_initial(%{business: %{name: name}}) when is_binary(name) and name != "",
+    do: name |> String.trim() |> String.first() |> Kernel.||("B") |> String.upcase()
+
+  defp business_initial(_scope), do: "Q"
+
+  # Sentence-case section heading in the sidebar, as Twenty has it.
+  defp section_label_class,
+    do: "px-2 text-xs font-medium text-base-content/45 lg:sidebar-collapsed:hidden"
+
   defp business_chosen?(%{business: %{}}), do: true
   defp business_chosen?(_scope), do: false
 
@@ -433,20 +513,20 @@ defmodule QuantumBillingWeb.Layouts do
       title={@label}
       aria-current={if(@active, do: "page")}
       class={[
-        "group/nav flex min-w-0 items-center gap-2.5 rounded-field px-3 py-2",
-        "text-sm transition-colors lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0",
+        "group/nav flex h-7 min-w-0 items-center gap-2 rounded-field px-2",
+        "text-sm text-base-content transition-colors",
+        "lg:sidebar-collapsed:mx-auto lg:sidebar-collapsed:w-8 lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0",
         if(@active,
-          do: "bg-base-200 font-medium text-base-content",
-          else: "text-base-content/60 hover:bg-base-200 hover:text-base-content"
+          do: "bg-base-content/[0.06] font-medium",
+          else: "hover:bg-base-content/[0.04]"
         )
       ]}
     >
       <.icon
         name={@icon}
         class={[
-          "size-4.5 shrink-0 transition-opacity",
-          @icon_class,
-          if(@active, do: "opacity-100", else: "opacity-70 group-hover/nav:opacity-100")
+          "size-4 shrink-0",
+          @icon_class
         ]}
       />
       <span class="truncate lg:sidebar-collapsed:sr-only">{@label}</span>
@@ -471,9 +551,9 @@ defmodule QuantumBillingWeb.Layouts do
       navigate={if(business_chosen?(@scope), do: ~p"/dashboard", else: ~p"/businesses")}
       title="Back"
       class={[
-        "group/back mb-2 flex items-center gap-1.5 rounded-field px-3 py-2 text-sm font-medium",
-        "text-base-content/70 transition-colors hover:bg-base-200 hover:text-base-content",
-        "lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0"
+        "group/back mb-3 flex h-7 items-center gap-2 rounded-field px-2 text-sm font-medium",
+        "text-base-content/70 transition-colors hover:bg-base-content/[0.04] hover:text-base-content",
+        "lg:sidebar-collapsed:mx-auto lg:sidebar-collapsed:w-8 lg:sidebar-collapsed:justify-center lg:sidebar-collapsed:px-0"
       ]}
     >
       <.icon
@@ -484,8 +564,8 @@ defmodule QuantumBillingWeb.Layouts do
     </.link>
 
     <div :for={{group, items} <- @groups} class="mb-4">
-      <p class={["px-3 pb-1.5 lg:sidebar-collapsed:hidden", micro_label_class()]}>{group}</p>
-      <ul class="space-y-0.5">
+      <p class={["pb-1", section_label_class()]}>{group}</p>
+      <ul class="space-y-px">
         <li :for={item <- items}>
           <.nav_link
             id={"settings-link-#{item.key}"}
@@ -573,7 +653,7 @@ defmodule QuantumBillingWeb.Layouts do
     assigns = assign(assigns, :last, length(assigns.items) - 1)
 
     ~H"""
-    <p class={["px-3 pb-2 lg:sidebar-collapsed:hidden", micro_label_class()]}>Arrange menu</p>
+    <p class={["pb-2", section_label_class()]}>Arrange menu</p>
     <ul id="layout-items" class="space-y-1">
       <li
         :for={{item, index} <- Enum.with_index(@items)}
@@ -616,7 +696,6 @@ defmodule QuantumBillingWeb.Layouts do
           <.icon name="hero-chevron-down" class="size-3.5" />
         </button>
         <button
-          :if={item.key != :settings}
           type="button"
           id={"layout-toggle-#{item.key}"}
           phx-click="layout_toggle"
@@ -627,11 +706,10 @@ defmodule QuantumBillingWeb.Layouts do
         >
           <.icon name={if(item.hidden, do: "hero-eye-slash", else: "hero-eye")} class="size-3.5" />
         </button>
-        <span :if={item.key == :settings} class="size-6" aria-hidden="true" />
       </li>
     </ul>
     <p class="px-1 pt-3 text-xs text-base-content/50 lg:sidebar-collapsed:hidden">
-      Settings always stays visible, so no one is locked out.
+      Home and Settings always stay at the top, so no one is locked out.
     </p>
     """
   end
@@ -713,8 +791,11 @@ defmodule QuantumBillingWeb.Layouts do
   end
 
   @doc """
-  Every main menu item in the saved order, each with `:hidden`. Items added
-  since the layout was saved come last, shown. Settings is never hidden.
+  Every "Workspace" item in the saved order, each with `:hidden`. Items added
+  since the layout was saved come last, shown. Home (the dashboard) and
+  Settings sit in the sidebar's quick row instead, so they cannot be moved or
+  hidden; a saved layout that still lists them is fine, as unknown keys are
+  skipped.
   """
   def layout_items(saved \\ QuantumBilling.InstallationSettings.nav_layout()) do
     items = nav_items()
@@ -725,7 +806,7 @@ defmodule QuantumBillingWeb.Layouts do
           item = Map.get(by_key, key),
           item != nil,
           uniq: true do
-        Map.put(item, :hidden, entry["hidden"] == true and item.key != :settings)
+        Map.put(item, :hidden, entry["hidden"] == true)
       end
 
     seen = MapSet.new(ordered, & &1.key)
@@ -735,13 +816,6 @@ defmodule QuantumBillingWeb.Layouts do
   # Literal class strings: Tailwind cannot see interpolated ones.
   defp nav_items do
     [
-      %{
-        key: :dashboard,
-        label: "Dashboard",
-        path: ~p"/dashboard",
-        icon: "hero-squares-2x2",
-        color: "text-blue-600 dark:text-blue-400"
-      },
       %{
         key: :invoices,
         label: "Invoices",
@@ -797,13 +871,6 @@ defmodule QuantumBillingWeb.Layouts do
         path: ~p"/bin",
         icon: "hero-trash",
         color: "text-slate-600 dark:text-slate-400"
-      },
-      %{
-        key: :settings,
-        label: "Settings",
-        path: ~p"/settings/company",
-        icon: "hero-cog-6-tooth",
-        color: "text-rose-600 dark:text-rose-400"
       }
     ]
   end

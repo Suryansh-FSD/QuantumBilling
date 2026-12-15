@@ -29,9 +29,9 @@ defmodule QuantumBillingWeb.LayoutCustomizationTest do
     {:ok, view, _html} = live(conn, ~p"/admin/layout")
 
     assert has_element?(view, "#layout-banner")
-    assert has_element?(view, "#layout-up-dashboard[disabled]")
+    assert has_element?(view, "#layout-up-invoices[disabled]")
 
-    view |> element("#layout-down-dashboard") |> render_click()
+    view |> element("#layout-down-invoices") |> render_click()
     view |> element("#layout-toggle-bin") |> render_click()
     assert has_element?(view, ~s(#layout-item-bin[data-hidden="true"]))
 
@@ -40,20 +40,34 @@ defmodule QuantumBillingWeb.LayoutCustomizationTest do
 
     {:ok, view, _html} = live(conn, ~p"/invoices")
 
-    assert ["nav-invoices", "nav-dashboard" | _rest] = nav_order(view)
+    assert ["nav-quotations", "nav-invoices" | _rest] = nav_order(view)
     refute has_element?(view, "#nav-bin")
+    assert has_element?(view, "#nav-dashboard")
     assert has_element?(view, "#nav-settings")
   end
 
-  test "Settings can never be hidden", %{conn: conn} do
+  # Home and Settings live in the sidebar's quick row, outside the arranged list.
+  test "Home and Settings can never be moved or hidden", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/admin/layout")
 
-    assert has_element?(view, "#layout-item-settings")
-    refute has_element?(view, "#layout-toggle-settings")
+    refute has_element?(view, "#layout-item-dashboard")
+    refute has_element?(view, "#layout-item-settings")
 
-    # Even a forged event leaves it shown.
+    # Even a forged event or a saved layout that hides them leaves them shown.
     render_click(view, "layout_toggle", %{"key" => "settings"})
-    assert has_element?(view, ~s(#layout-item-settings[data-hidden="false"]))
+
+    {:ok, _settings} =
+      InstallationSettings.update_layout(InstallationSettings.get(), [
+        %{"key" => "settings", "hidden" => true},
+        %{"key" => "dashboard", "hidden" => true}
+      ])
+
+    {:ok, view, _html} = live(conn, ~p"/invoices")
+
+    assert has_element?(view, "#nav-dashboard")
+    assert has_element?(view, "#nav-settings")
+    refute "nav-dashboard" in nav_order(view)
+    refute "nav-settings" in nav_order(view)
   end
 
   test "Cancel saves nothing", %{conn: conn} do

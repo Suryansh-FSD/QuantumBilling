@@ -156,7 +156,7 @@ defmodule QuantumBillingWeb.AdminLive do
   def handle_event("layout_toggle", %{"key" => key}, socket) do
     items =
       Enum.map(socket.assigns.layout_draft, fn item ->
-        if Atom.to_string(item.key) == key and item.key != :settings,
+        if Atom.to_string(item.key) == key,
           do: %{item | hidden: not item.hidden},
           else: item
       end)
