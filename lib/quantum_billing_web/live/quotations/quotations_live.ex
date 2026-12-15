@@ -147,43 +147,34 @@ defmodule QuantumBillingWeb.QuotationsLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <.header>
+      <.header icon="hero-clipboard-document-list">
         Quotations
         <:subtitle>Estimates you send before invoicing. They never count towards GST.</:subtitle>
 
         <:actions>
-          <.link id="new-quotation" navigate={~p"/quotations/new"} class={action_button_class()}>
-            <.icon name="hero-plus" class="size-4" /> New Quotation
+          <.link
+            id="new-quotation"
+            navigate={~p"/quotations/new"}
+            class={action_button_class()}
+            title="New Quotation"
+          >
+            <.icon name="hero-plus" class="size-3.5" /> Create
           </.link>
         </:actions>
       </.header>
 
-      <div class="mb-2 flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-        <form
+      <.view_bar
+        id="quotations-view-bar"
+        name="All Quotations"
+        count={tab_count(@counts, "All")}
+      >
+        <.view_search
           id="quotation-search"
-          phx-change="search"
-          phx-submit="search"
-          class="relative w-full sm:max-w-xs"
-        >
-          <.icon
-            name="hero-magnifying-glass"
-            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
-          />
-          <input
-            type="text"
-            name="q"
-            value={@search}
-            phx-debounce="300"
-            placeholder="Search number or client..."
-            class={filter_input_class()}
-          />
-        </form>
+          value={@search}
+          placeholder="Search number or client..."
+        />
 
-        <div
-          id="quotation-status-tabs"
-          role="tablist"
-          class="flex flex-wrap items-center gap-1 rounded-xl border border-base-300 bg-base-100 p-1"
-        >
+        <div id="quotation-status-tabs" role="tablist" class="flex flex-wrap items-center gap-0.5">
           <button
             :for={tab <- @tabs}
             id={"quotation-status-#{String.downcase(tab)}"}
@@ -193,48 +184,62 @@ defmodule QuantumBillingWeb.QuotationsLive do
             phx-click="filter_status"
             phx-value-status={tab}
             class={[
-              "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+              "inline-flex h-6 items-center gap-1 rounded-field px-1.5 text-sm transition-colors",
               if(@status_filter == tab,
-                do: "bg-base-content text-base-100 shadow-sm",
+                do: "bg-base-200 font-medium text-base-content",
                 else: "text-base-content/60 hover:bg-base-200 hover:text-base-content"
               )
             ]}
           >
             {tab}
-            <span class={[
-              "rounded-full px-1.5 text-2xs tabular-nums",
-              if(@status_filter == tab, do: "bg-base-100/20", else: "bg-base-200")
-            ]}>
+            <span class="text-xs text-base-content/45 tabular-nums">
               {tab_count(@counts, tab)}
             </span>
           </button>
         </div>
-      </div>
+      </.view_bar>
 
-      <.card padding="px-3 pt-1 pb-2" class="flex flex-1 flex-col">
+      <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
           :if={@empty?}
           class="flex-1 justify-center"
           icon="hero-clipboard-document-list"
-          title={if @filtered?, do: "No quotations match", else: "No quotations yet"}
+          title={if @filtered?, do: "No quotations match", else: "Add your first Quotation"}
           description={
             if @filtered?,
               do: "Try a different search term or status.",
-              else: "Quotations you create will appear here, ready to convert into invoices."
+              else:
+                "No quotations yet. Quotations you create will appear here, ready to convert into invoices."
           }
-        />
+        >
+          <:action :if={not @filtered?}>
+            <.link navigate={~p"/quotations/new"} class={secondary_button_class()}>
+              <.icon name="hero-plus" class="size-3.5" /> Add a Quotation
+            </.link>
+          </:action>
+        </.empty_state>
 
         <div :if={not @empty?} class="overflow-x-auto">
           <table class="table table-fixed min-w-[52rem]">
             <thead>
               <tr class={table_head_class()}>
-                <th class="w-36"><.sortable_th label="Quotation" field={:number} /></th>
-                <th><.sortable_th label="Client" field={:client} /></th>
-                <th class="w-32"><.sortable_th label="Date" field={:quotation_date} /></th>
-                <th class="w-32"><.sortable_th label="Valid Until" field={:valid_until} /></th>
-                <th class="w-36"><.sortable_th label="Amount" field={:amount} /></th>
-                <th class="w-36">Status</th>
-                <th class="w-24">Actions</th>
+                <th class="w-36">
+                  <.sortable_th label="Quotation" field={:number} icon="hero-hashtag" />
+                </th>
+                <th>
+                  <.sortable_th label="Client" field={:client} icon="hero-building-office" />
+                </th>
+                <th class="w-32">
+                  <.sortable_th label="Date" field={:quotation_date} icon="hero-calendar" />
+                </th>
+                <th class="w-32">
+                  <.sortable_th label="Valid Until" field={:valid_until} icon="hero-calendar-days" />
+                </th>
+                <th class="w-36">
+                  <.sortable_th label="Amount" field={:amount} icon="hero-banknotes" />
+                </th>
+                <th class="w-36"><.col_head label="Status" icon="hero-signal" /></th>
+                <th class="w-20"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
 
@@ -300,7 +305,17 @@ defmodule QuantumBillingWeb.QuotationsLive do
           </table>
         </div>
 
-        <div :if={not @empty?} class="mt-auto flex items-center justify-end pt-4">
+        <div
+          :if={not @empty?}
+          class="mt-auto flex items-center justify-between border-t border-base-300 px-2 py-1.5"
+        >
+          <.link
+            id="quotations-add-new"
+            navigate={~p"/quotations/new"}
+            class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
+          >
+            <.icon name="hero-plus" class="size-3.5" /> Add New
+          </.link>
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>

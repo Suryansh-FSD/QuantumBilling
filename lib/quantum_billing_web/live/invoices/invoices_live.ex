@@ -193,68 +193,56 @@ defmodule QuantumBillingWeb.InvoicesLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <.header>
+      <.header icon="hero-document-text">
         Invoices
         <:subtitle>Manage and track all your GST invoices</:subtitle>
 
         <:actions>
-          <.link navigate={~p"/invoices/new"} class={action_button_class()}>
-            <.icon name="hero-plus" class="size-4" /> Create New GST Invoice
+          <.link
+            id="invoices-create"
+            navigate={~p"/invoices/new"}
+            class={action_button_class()}
+            title="Create New GST Invoice"
+          >
+            <.icon name="hero-plus" class="size-3.5" /> Create
           </.link>
         </:actions>
       </.header>
 
-      <div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <form
-          id="invoice-search"
-          phx-change="search"
-          phx-submit="search"
-          class="relative w-full sm:max-w-xs"
-        >
-          <.icon
-            name="hero-magnifying-glass"
-            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
-          />
-          <input
-            type="text"
-            name="q"
-            value={@search}
-            phx-debounce="300"
-            placeholder="Search invoices..."
-            class={filter_input_class()}
-          />
-        </form>
+      <.view_bar id="invoices-view-bar" name="All Invoices">
+        <.view_search id="invoice-search" value={@search} placeholder="Search invoices..." />
 
-        <div class="flex flex-wrap items-center gap-2">
-          <.custom_filters
-            id="invoice-custom-filters"
-            definitions={@filter_definitions}
-            filters={@custom_filter}
-          />
+        <.custom_filters
+          id="invoice-custom-filters"
+          definitions={@filter_definitions}
+          filters={@custom_filter}
+        />
 
-          <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class={filter_button_class()}>
-              <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
-              <.icon name="hero-chevron-down" class="size-3.5" />
-            </div>
-
-            <ul
-              tabindex="0"
-              class="dropdown-content menu z-10 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg"
-            >
-              <li :for={s <- @status_options}>
-                <a phx-click="filter_status" phx-value-status={s}>{s}</a>
-              </li>
-            </ul>
+        <div class="dropdown dropdown-end">
+          <div tabindex="0" role="button" class={filter_button_class()}>
+            <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
           </div>
 
-          <.link href={~p"/reports/export"} class={filter_button_class()}>
-            <.icon name="hero-arrow-down-tray" class="size-3.5" /> Export
-          </.link>
+          <ul
+            tabindex="0"
+            class="dropdown-content menu z-20 mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1 text-sm shadow-lg"
+          >
+            <li :for={s <- @status_options}>
+              <a phx-click="filter_status" phx-value-status={s}>{s}</a>
+            </li>
+          </ul>
         </div>
-      </div>
 
-      <.card padding="px-3 pt-1 pb-2" class="flex flex-1 flex-col">
+        <.options_menu id="invoices-options">
+          <:item>
+            <.link id="invoices-export" href={~p"/reports/export"}>
+              <.icon name="hero-arrow-down-tray" class="size-4" /> Export
+            </.link>
+          </:item>
+        </.options_menu>
+      </.view_bar>
+
+      <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
           :if={@empty?}
           class="flex-1 justify-center"
@@ -275,32 +263,23 @@ defmodule QuantumBillingWeb.InvoicesLive do
             <table class={["table table-fixed", @column_definitions != [] && "min-w-[64rem]"]}>
               <thead>
                 <tr class={table_head_class()}>
-                  <th class="w-12">S.No</th>
+                  <th class="w-12 text-center">#</th>
 
                   <th class="w-32">
-                    <.sortable_th
-                      label="Invoice"
-                      field={:seq}
-                    />
+                    <.sortable_th label="Invoice" field={:seq} icon="hero-hashtag" />
                   </th>
 
-                  <th>Client</th>
+                  <th><.col_head label="Client" icon="hero-building-office" /></th>
 
                   <th class="w-32">
-                    <.sortable_th
-                      label="Invoice Date"
-                      field={:invoice_date}
-                    />
+                    <.sortable_th label="Invoice Date" field={:invoice_date} icon="hero-calendar" />
                   </th>
 
                   <th class="w-32">
-                    <.sortable_th
-                      label="Due Date"
-                      field={:due_date}
-                    />
+                    <.sortable_th label="Due Date" field={:due_date} icon="hero-calendar-days" />
                   </th>
 
-                  <th class="w-36">Total Amount</th>
+                  <th class="w-36"><.col_head label="Total Amount" icon="hero-banknotes" /></th>
 
                   <th
                     :for={definition <- @column_definitions}
@@ -311,9 +290,9 @@ defmodule QuantumBillingWeb.InvoicesLive do
                     {definition.label}
                   </th>
 
-                  <th class="w-44">Status</th>
+                  <th class="w-44"><.col_head label="Status" icon="hero-signal" /></th>
 
-                  <th class="w-32">Actions</th>
+                  <th class="w-28"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
 
@@ -324,7 +303,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
                   id={"invoice-#{row.id}"}
                   class={table_row_class()}
                 >
-                  <td class="whitespace-nowrap text-base-content/45 tabular-nums">
+                  <td class="whitespace-nowrap text-center text-(--qb-faint) tabular-nums">
                     {@row_offset + index + 1}
                   </td>
 
@@ -411,7 +390,17 @@ defmodule QuantumBillingWeb.InvoicesLive do
           </div>
         </div>
 
-        <div :if={not @empty?} class="mt-auto flex items-center justify-end pt-4">
+        <div
+          :if={not @empty?}
+          class="mt-auto flex items-center justify-between border-t border-base-300 px-2 py-1.5"
+        >
+          <.link
+            id="invoices-add-new"
+            navigate={~p"/invoices/new"}
+            class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
+          >
+            <.icon name="hero-plus" class="size-3.5" /> Add New
+          </.link>
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>

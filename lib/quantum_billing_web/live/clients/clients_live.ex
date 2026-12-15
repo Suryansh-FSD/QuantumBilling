@@ -193,106 +193,92 @@ defmodule QuantumBillingWeb.ClientsLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <.header>
+      <.header icon="hero-users">
         Clients
         <:subtitle>Manage your clients and their details</:subtitle>
 
         <:actions>
-          <.link
-            id="clients-import"
-            navigate={~p"/clients/import"}
-            class={secondary_button_class()}
-            title="Add many clients from a CSV or Excel file"
-          >
-            <.icon name="hero-arrow-up-tray" class="size-4" /> Import
-          </.link>
-          <.link navigate={~p"/clients/new"} class={action_button_class()}>
-            <.icon name="hero-plus" class="size-4" /> Add New Client
+          <.link id="clients-create" navigate={~p"/clients/new"} class={action_button_class()}>
+            <.icon name="hero-plus" class="size-3.5" /> Create
           </.link>
         </:actions>
       </.header>
 
-      <div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <form
-          phx-change="search"
-          phx-submit="search"
-          id="clients-search"
-          class="relative w-full sm:max-w-xs"
-        >
-          <.icon
-            name="hero-magnifying-glass"
-            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
-          />
-          <input
-            type="text"
-            name="q"
-            value={@search}
-            phx-debounce="300"
-            placeholder="Search clients..."
-            class={filter_input_class()}
-          />
-        </form>
+      <.view_bar id="clients-view-bar" name="All Clients">
+        <.view_search id="clients-search" value={@search} placeholder="Search clients..." />
 
-        <div class="flex flex-wrap items-center gap-2">
-          <.custom_filters
-            id="client-custom-filters"
-            definitions={@filter_definitions}
-            filters={@custom_filter}
-          />
+        <.custom_filters
+          id="client-custom-filters"
+          definitions={@filter_definitions}
+          filters={@custom_filter}
+        />
 
-          <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class={filter_button_class()}>
-              <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
-              <.icon name="hero-chevron-down" class="size-3.5" />
-            </div>
-
-            <ul
-              tabindex="0"
-              class="dropdown-content menu z-10 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg"
-            >
-              <li :for={s <- @status_options}>
-                <a phx-click="filter_status" phx-value-status={s}>{s}</a>
-              </li>
-            </ul>
+        <div class="dropdown dropdown-end">
+          <div tabindex="0" role="button" class={filter_button_class()}>
+            <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
           </div>
 
-          <.link
-            id="clients-export"
-            href={~p"/clients/export?#{[q: @search, status: @status_filter, custom: @custom_filter]}"}
-            class={filter_button_class()}
+          <ul
+            tabindex="0"
+            class="dropdown-content menu z-20 mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1 text-sm shadow-lg"
           >
-            <.icon name="hero-arrow-down-tray" class="size-3.5" /> Export
-          </.link>
+            <li :for={s <- @status_options}>
+              <a phx-click="filter_status" phx-value-status={s}>{s}</a>
+            </li>
+          </ul>
         </div>
-      </div>
 
-      <.card padding="px-3 pt-1 pb-2" class="flex flex-1 flex-col">
+        <.options_menu id="clients-options">
+          <:item>
+            <.link
+              id="clients-import"
+              navigate={~p"/clients/import"}
+              title="Add many clients from a CSV or Excel file"
+            >
+              <.icon name="hero-arrow-up-tray" class="size-4" /> Import
+            </.link>
+          </:item>
+          <:item>
+            <.link
+              id="clients-export"
+              href={
+                ~p"/clients/export?#{[q: @search, status: @status_filter, custom: @custom_filter]}"
+              }
+            >
+              <.icon name="hero-arrow-down-tray" class="size-4" /> Export
+            </.link>
+          </:item>
+        </.options_menu>
+      </.view_bar>
+
+      <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
           :if={@empty?}
           class="flex-1 justify-center"
           icon="hero-users"
           title={
             if @search == "" and @status_filter == "All Status" and @custom_filter == %{},
-              do: "No clients yet",
+              do: "Add your first Client",
               else: "No clients match these filters"
           }
           description={
             if @search == "" and @status_filter == "All Status" and @custom_filter == %{},
-              do: "Add them one by one, or bring them all in from another app's CSV or Excel export.",
+              do:
+                "No clients yet. Add them one by one, or bring them all in from another app's CSV or Excel export.",
               else: "Try a different search term or status."
           }
         >
           <:action :if={@search == "" and @status_filter == "All Status" and @custom_filter == %{}}>
             <div class="flex flex-wrap items-center justify-center gap-2">
-              <.link navigate={~p"/clients/new"} class={action_button_class()}>
-                <.icon name="hero-plus" class="size-4" /> Add client
+              <.link navigate={~p"/clients/new"} class={secondary_button_class()}>
+                <.icon name="hero-plus" class="size-3.5" /> Add a Client
               </.link>
               <.link
                 id="clients-empty-import"
                 navigate={~p"/clients/import"}
                 class={secondary_button_class()}
               >
-                <.icon name="hero-arrow-up-tray" class="size-4" /> Import from CSV or Excel
+                <.icon name="hero-arrow-up-tray" class="size-3.5" /> Import from CSV or Excel
               </.link>
             </div>
           </:action>
@@ -302,26 +288,20 @@ defmodule QuantumBillingWeb.ClientsLive do
             <table class={["table table-fixed", @column_definitions != [] && "min-w-[64rem]"]}>
               <thead>
                 <tr class={table_head_class()}>
-                  <th class="w-12">S.No</th>
+                  <th class="w-12 text-center">#</th>
 
                   <th>
-                    <.sortable_th
-                      label="Client Name"
-                      field={:name}
-                    />
+                    <.sortable_th label="Client Name" field={:name} icon="hero-building-office" />
                   </th>
 
-                  <th class="w-44">GSTIN</th>
+                  <th class="w-44"><.col_head label="GSTIN" icon="hero-identification" /></th>
 
-                  <th class="w-56">Email</th>
+                  <th class="w-56"><.col_head label="Email" icon="hero-envelope" /></th>
 
-                  <th class="w-36">Phone</th>
+                  <th class="w-36"><.col_head label="Phone" icon="hero-phone" /></th>
 
                   <th class="w-36">
-                    <.sortable_th
-                      label="Outstanding"
-                      field={:outstanding}
-                    />
+                    <.sortable_th label="Outstanding" field={:outstanding} icon="hero-banknotes" />
                   </th>
 
                   <th
@@ -333,9 +313,9 @@ defmodule QuantumBillingWeb.ClientsLive do
                     {definition.label}
                   </th>
 
-                  <th class="w-28">Status</th>
+                  <th class="w-28"><.col_head label="Status" icon="hero-signal" /></th>
 
-                  <th class="w-32">Actions</th>
+                  <th class="w-28"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
 
@@ -345,12 +325,12 @@ defmodule QuantumBillingWeb.ClientsLive do
                   id={"client-#{row.id}"}
                   class={table_row_class()}
                 >
-                  <td class="whitespace-nowrap text-base-content/45 tabular-nums">
+                  <td class="whitespace-nowrap text-center text-(--qb-faint) tabular-nums">
                     {@row_offset + index + 1}
                   </td>
 
                   <td>
-                    <div class="flex min-w-0 items-center gap-3">
+                    <div class="flex min-w-0 items-center gap-2">
                       <.client_avatar name={row.name} />
                       <span class="truncate font-medium" title={row.name}>{row.name}</span>
                     </div>
@@ -473,7 +453,17 @@ defmodule QuantumBillingWeb.ClientsLive do
           </div>
         </div>
 
-        <div :if={not @empty?} class="mt-auto flex items-center justify-end pt-4">
+        <div
+          :if={not @empty?}
+          class="mt-auto flex items-center justify-between border-t border-base-300 px-2 py-1.5"
+        >
+          <.link
+            id="clients-add-new"
+            navigate={~p"/clients/new"}
+            class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
+          >
+            <.icon name="hero-plus" class="size-3.5" /> Add New
+          </.link>
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>

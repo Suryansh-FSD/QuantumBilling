@@ -4,56 +4,55 @@ defmodule QuantumBillingWeb.SharedComponents do
 
   import QuantumBillingWeb.CoreComponents, only: [icon: 1, input: 1]
 
-  @action_button_class "inline-flex h-9 items-center gap-2 rounded-field bg-primary px-3.5 " <>
-                         "text-sm font-medium text-primary-content transition-colors " <>
+  # Twenty-style sizes: 24px buttons with 4px corners, 13px text, a blue accent.
+  @action_button_class "inline-flex h-6 shrink-0 items-center gap-1 rounded-field bg-primary " <>
+                         "px-2 text-sm font-medium text-primary-content transition-colors " <>
                          "hover:bg-primary/90"
 
-  @secondary_button_class "inline-flex h-9 items-center gap-2 rounded-field border " <>
-                            "border-base-300 bg-base-100 px-3 text-sm text-base-content/60 " <>
+  @secondary_button_class "inline-flex h-6 shrink-0 items-center gap-1 rounded-field border " <>
+                            "border-base-300 bg-base-100 px-2 text-sm text-base-content/70 " <>
                             "transition-colors hover:bg-base-200 hover:text-base-content"
 
-  @filter_input_class "h-8 w-full rounded-field border border-base-300 bg-base-100 pl-8 pr-3 " <>
-                        "text-xs font-medium placeholder:text-base-content/45 focus:outline-none " <>
-                        "focus:border-(--qb-field-focus)"
+  @filter_input_class "h-7 w-full rounded-field border border-base-300 bg-base-100 pl-7 pr-2 " <>
+                        "text-sm placeholder:text-base-content/45 focus:outline-none " <>
+                        "focus:border-primary"
 
-  @filter_button_class "inline-flex h-8 items-center gap-1.5 rounded-field border " <>
-                         "border-base-300 bg-base-100 px-2.5 text-xs text-base-content/60 " <>
-                         "transition-colors hover:bg-base-200 hover:text-base-content"
+  # Borderless, like Twenty's Filter / Sort / Options.
+  @filter_button_class "inline-flex h-6 shrink-0 items-center gap-1 rounded-field px-1.5 " <>
+                         "text-sm text-base-content/60 transition-colors " <>
+                         "hover:bg-base-200 hover:text-base-content"
 
-  @row_action_class "flex size-7 items-center justify-center rounded-field text-base-content/45 " <>
+  @row_action_class "flex size-6 items-center justify-center rounded-field text-base-content/45 " <>
                       "transition-colors hover:bg-base-200 hover:text-base-content"
 
-  @row_delete_class "flex size-7 items-center justify-center rounded-field text-base-content/45 " <>
+  @row_delete_class "flex size-6 items-center justify-center rounded-field text-base-content/45 " <>
                       "transition-colors hover:bg-error/10 hover:text-error"
 
-  @form_control_base "w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm " <>
-                       "font-medium text-base-content placeholder:text-base-content/40 " <>
-                       "focus:outline-none focus:border-(--qb-field-focus) " <>
+  @form_control_base "w-full rounded-field border border-base-300 bg-base-100 px-2 text-sm " <>
+                       "text-base-content placeholder:text-base-content/40 " <>
+                       "focus:outline-none focus:border-primary " <>
                        "disabled:bg-base-200 disabled:text-base-content/60"
 
-  @form_input_class "h-9 " <> @form_control_base
-  @form_select_class "h-9 appearance-none pr-8 " <> @form_control_base
-  # Long text reads at 15px with relaxed leading; swapped in so it doesn't fight `text-sm`.
-  @form_textarea_class "min-h-24 py-2 " <>
-                         String.replace(
-                           @form_control_base,
-                           " text-sm ",
-                           " text-lg leading-relaxed "
-                         )
+  @form_input_class "h-8 " <> @form_control_base
+  @form_select_class "h-8 appearance-none pr-7 " <> @form_control_base
+  @form_textarea_class "min-h-20 py-1.5 leading-relaxed " <> @form_control_base
   @form_error_class "border-error focus:border-error"
 
   @micro_label_class "text-2xs font-medium uppercase tracking-wider text-base-content/45"
 
   @avatar_class "flex size-7 items-center justify-center rounded-full text-2xs font-semibold"
 
-  # Outranks daisyUI's .table padding.
-  @table_head_class "border-b border-base-300 bg-(--qb-head-bg) text-2xs font-semibold " <>
-                      "uppercase tracking-wider text-(--qb-faint) [&>th]:py-2.5"
+  # Twenty's grid: 32px rows, hairlines between every cell, quiet sentence-case
+  # headers. The arbitrary variants outrank daisyUI's .table padding.
+  @table_head_class "border-b border-base-300 bg-(--qb-head-bg) text-sm font-normal " <>
+                      "text-base-content/60 [&>th]:h-8 [&>th]:px-2 [&>th]:py-0 " <>
+                      "[&>th]:border-r [&>th]:border-base-300 [&>th:last-child]:border-r-0"
 
-  @table_row_class "border-b border-base-300 text-sm last:border-0 transition-colors " <>
-                     "hover:bg-(--qb-row-hover) [&>td]:py-3"
+  @table_row_class "border-b border-base-300 text-sm transition-colors " <>
+                     "hover:bg-(--qb-row-hover) [&>td]:h-8 [&>td]:px-2 [&>td]:py-0 " <>
+                     "[&>td]:border-r [&>td]:border-base-300 [&>td:last-child]:border-r-0"
 
-  @doc "The solid, near-black call-to-action button used in page headers."
+  @doc "The small blue call-to-action button used in page headers (Twenty's + Create)."
   def action_button_class, do: @action_button_class
 
   @doc "The outlined companion to `action_button_class/0`, for toolbar controls."
@@ -71,7 +70,7 @@ defmodule QuantumBillingWeb.SharedComponents do
   @doc "The bin button at the end of a table row's actions."
   def row_delete_class, do: @row_delete_class
 
-  @doc "A text/date/number input on an app form; same 36px footprint as the toolbar controls."
+  @doc "A text/date/number input on an app form: 32px tall."
   def form_input_class, do: @form_input_class
 
   @doc "A `<select>` on an app form."
@@ -92,7 +91,7 @@ defmodule QuantumBillingWeb.SharedComponents do
   @doc "The `<tr>` inside `<thead>`; pairs with `table_row_class/0`."
   def table_head_class, do: @table_head_class
 
-  @doc "A body `<tr>`: hairline separator, body type, hover tint."
+  @doc "A body `<tr>`: 32px tall, a hairline around every cell, hover tint."
   def table_row_class, do: @table_row_class
 
   @doc "The surface every panel sits on: a hairline-bordered white box."
@@ -361,14 +360,15 @@ defmodule QuantumBillingWeb.SharedComponents do
 
   def empty_state(assigns) do
     ~H"""
-    <div class={["flex flex-col items-center px-6 py-8 text-center", @class]}>
-      <span class="mb-3 flex size-10 items-center justify-center rounded-full bg-base-200 text-base-content/45">
-        <.icon name={@icon} class="size-4.5" />
+    <div class={["flex flex-col items-center px-6 py-10 text-center", @class]}>
+      <span class="relative mb-4 flex size-14 items-center justify-center rounded-box border border-base-300 bg-base-100 text-base-content/35 shadow-sm">
+        <span class="absolute -right-1.5 -top-1.5 size-4 rounded-full border border-base-300 bg-base-200" />
+        <.icon name={@icon} class="size-6" />
       </span>
 
-      <p class="text-sm font-medium">{@title}</p>
+      <p class="text-base font-semibold text-base-content">{@title}</p>
 
-      <p :if={@description} class="mt-1 max-w-sm text-sm text-base-content/60">{@description}</p>
+      <p :if={@description} class="mt-1 max-w-sm text-sm text-base-content/50">{@description}</p>
 
       <div :if={@action != []} class="mt-4">{render_slot(@action)}</div>
     </div>
@@ -434,20 +434,120 @@ defmodule QuantumBillingWeb.SharedComponents do
   attr :label, :string, required: true
   attr :field, :atom, required: true
 
+  attr :icon, :string, default: nil, doc: "a hero icon before the label, as Twenty's headers have"
+
   def sortable_th(assigns) do
     ~H"""
     <button
       type="button"
-      class="inline-flex items-center uppercase hover:text-base-content"
+      class="inline-flex max-w-full items-center gap-1.5 truncate hover:text-base-content"
       phx-click="sort"
       phx-value-field={@field}
     >
+      <.icon :if={@icon} name={@icon} class="size-3.5 shrink-0 text-(--qb-faint)" />
       {@label}
     </button>
     """
   end
 
-  @page_button_class "inline-flex size-8 items-center justify-center rounded-full border " <>
+  @doc "A plain column heading with Twenty's leading icon."
+  attr :label, :string, required: true
+  attr :icon, :string, default: nil
+
+  def col_head(assigns) do
+    ~H"""
+    <span class="inline-flex max-w-full items-center gap-1.5 truncate">
+      <.icon :if={@icon} name={@icon} class="size-3.5 shrink-0 text-(--qb-faint)" />
+      {@label}
+    </span>
+    """
+  end
+
+  @doc """
+  The bar between the page title and a list, as in Twenty: the view's name and
+  record count on the left; search, filters and an Options menu on the right.
+  """
+  attr :id, :string, required: true
+  attr :name, :string, required: true
+  attr :icon, :string, default: "hero-list-bullet"
+  attr :count, :any, default: nil, doc: "shown as `· N` when given"
+  slot :inner_block, doc: "the controls on the right"
+
+  def view_bar(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-base-300 pb-1.5"
+    >
+      <div class="flex min-w-0 items-center gap-1.5 text-sm">
+        <.icon name={@icon} class="size-4 shrink-0 text-base-content/60" />
+        <span class="truncate font-medium">{@name}</span>
+        <span :if={@count != nil} class="text-base-content/45 tabular-nums">· {@count}</span>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1">{render_slot(@inner_block)}</div>
+    </div>
+    """
+  end
+
+  @doc "A compact search field for a `view_bar`; keeps the caller's form id and event."
+  attr :id, :string, required: true
+  attr :value, :string, default: ""
+  attr :placeholder, :string, default: "Search..."
+  attr :event, :string, default: "search"
+  attr :name, :string, default: "q"
+  attr :class, :any, default: "w-44 sm:w-52"
+
+  def view_search(assigns) do
+    assigns = assign(assigns, :filter_input_class, @filter_input_class)
+
+    ~H"""
+    <form id={@id} phx-change={@event} phx-submit={@event} class={["relative", @class]}>
+      <.icon
+        name="hero-magnifying-glass"
+        class="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
+      />
+      <input
+        type="text"
+        name={@name}
+        value={@value}
+        phx-debounce="300"
+        placeholder={@placeholder}
+        aria-label={@placeholder}
+        class={@filter_input_class}
+      />
+    </form>
+    """
+  end
+
+  @doc """
+  Twenty's Options menu: a borderless button opening a small menu. Each
+  `:item` slot is one `<li>`; put a link or button inside it.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, default: "Options"
+  attr :icon, :string, default: "hero-adjustments-horizontal"
+  slot :item
+
+  def options_menu(assigns) do
+    assigns = assign(assigns, :filter_button_class, @filter_button_class)
+
+    ~H"""
+    <div id={@id} class="dropdown dropdown-end">
+      <div tabindex="0" role="button" class={@filter_button_class}>
+        <.icon name={@icon} class="size-3.5" /> {@label}
+      </div>
+      <ul
+        tabindex="0"
+        class="dropdown-content menu z-20 mt-1 w-52 rounded-box border border-base-300 bg-base-100 p-1 text-sm shadow-lg"
+      >
+        <li :for={item <- @item}>{render_slot(item)}</li>
+      </ul>
+    </div>
+    """
+  end
+
+  @page_button_class "inline-flex size-6 items-center justify-center rounded-field border " <>
                        "border-base-300 bg-base-100 text-sm text-base-content/60 " <>
                        "transition-colors hover:bg-base-200 hover:text-base-content " <>
                        "disabled:opacity-40 disabled:pointer-events-none"
@@ -495,8 +595,8 @@ defmodule QuantumBillingWeb.SharedComponents do
           )
         }
         class={[
-          "inline-flex size-7 shrink-0 items-center justify-center rounded-full",
-          "border border-base-content/70 text-xs font-medium text-base-content"
+          "inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-field px-1",
+          "bg-base-200 text-xs font-medium text-base-content tabular-nums"
         ]}
       >
         {@current_page}

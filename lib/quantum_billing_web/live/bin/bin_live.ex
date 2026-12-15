@@ -477,7 +477,7 @@ defmodule QuantumBillingWeb.BinLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <.header>
+      <.header icon="hero-trash">
         Bin
         <:subtitle>
           Deleted invoices, quotations, clients, e-way bills, recurring profiles and invoice designs. Restore them, or delete them for good.
@@ -495,7 +495,7 @@ defmodule QuantumBillingWeb.BinLive do
             phx-value-type={key}
             aria-pressed={to_string(@filter == key)}
             class={[
-              "relative -mb-px inline-flex h-10 shrink-0 items-center gap-2 border-b-2 px-3 text-sm",
+              "relative -mb-px inline-flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-sm",
               "transition-colors duration-150",
               if(@filter == key,
                 do: "border-base-content font-medium text-base-content",
@@ -504,7 +504,7 @@ defmodule QuantumBillingWeb.BinLive do
               )
             ]}
           >
-            <.icon name={icon} class="size-4" />
+            <.icon name={icon} class="size-3.5" />
             {label}
             <span
               id={"bin-count-#{key}"}

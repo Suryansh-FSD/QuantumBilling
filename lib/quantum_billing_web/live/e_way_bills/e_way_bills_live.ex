@@ -298,66 +298,54 @@ defmodule QuantumBillingWeb.EWayBillsLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <.header>
+      <.header icon="hero-truck">
         E-Way Bills
         <:subtitle>Track consignments and generate new e-way bills</:subtitle>
 
         <:actions>
-          <.link navigate={~p"/e-way-bills/new"} class={action_button_class()}>
-            <.icon name="hero-plus" class="size-4" /> Generate New E-Way Bill
+          <.link
+            id="ewb-create"
+            navigate={~p"/e-way-bills/new"}
+            class={action_button_class()}
+            title="Generate New E-Way Bill"
+          >
+            <.icon name="hero-plus" class="size-3.5" /> Create
           </.link>
         </:actions>
       </.header>
 
-      <div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <form
-          id="ewb-search"
-          phx-change="search"
-          phx-submit="search"
-          class="relative w-full sm:max-w-xs"
-        >
-          <.icon
-            name="hero-magnifying-glass"
-            class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-base-content/45"
-          />
-          <input
-            type="text"
-            name="q"
-            value={@search}
-            phx-debounce="300"
-            placeholder="Search e-way bills..."
-            class={filter_input_class()}
-          />
-        </form>
+      <.view_bar id="ewb-view-bar" name="All E-Way Bills">
+        <.view_search id="ewb-search" value={@search} placeholder="Search e-way bills..." />
 
-        <div class="flex items-center gap-2">
-          <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class={filter_button_class()}>
-              <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
-              <.icon name="hero-chevron-down" class="size-3.5" />
-            </div>
-
-            <ul
-              tabindex="0"
-              class="dropdown-content menu z-10 mt-2 w-56 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg"
-            >
-              <li :for={s <- @status_options}>
-                <a phx-click="filter_status" phx-value-status={s}>{s}</a>
-              </li>
-            </ul>
+        <div class="dropdown dropdown-end">
+          <div tabindex="0" role="button" class={filter_button_class()}>
+            <.icon name="hero-funnel" class="size-3.5" /> {@status_filter}
           </div>
 
-          <%!-- Carries the current filters so the export matches the table. --%>
-          <.link
-            href={~p"/e-way-bills/export?#{[q: @search, status: @status_filter]}"}
-            class={filter_button_class()}
+          <ul
+            tabindex="0"
+            class="dropdown-content menu z-20 mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1 text-sm shadow-lg"
           >
-            <.icon name="hero-arrow-down-tray" class="size-3.5" /> Export
-          </.link>
+            <li :for={s <- @status_options}>
+              <a phx-click="filter_status" phx-value-status={s}>{s}</a>
+            </li>
+          </ul>
         </div>
-      </div>
 
-      <.card padding="px-3 pt-1 pb-2" class="flex flex-1 flex-col">
+        <.options_menu id="ewb-options">
+          <:item>
+            <%!-- Carries the current filters so the export matches the table. --%>
+            <.link
+              id="ewb-export"
+              href={~p"/e-way-bills/export?#{[q: @search, status: @status_filter]}"}
+            >
+              <.icon name="hero-arrow-down-tray" class="size-4" /> Export
+            </.link>
+          </:item>
+        </.options_menu>
+      </.view_bar>
+
+      <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
           :if={@empty?}
           class="flex-1 justify-center"
@@ -377,38 +365,29 @@ defmodule QuantumBillingWeb.EWayBillsLive do
           <table id="e-way-bills" class="table table-fixed">
             <thead>
               <tr class={table_head_class()}>
-                <th class="w-12">S.No</th>
+                <th class="w-12 text-center">#</th>
 
                 <th class="w-36">
-                  <.sortable_th
-                    label="EWB No."
-                    field={:ewb_no}
-                  />
+                  <.sortable_th label="EWB No." field={:ewb_no} icon="hero-hashtag" />
                 </th>
 
-                <th class="w-32">Document No.</th>
+                <th class="w-32"><.col_head label="Document No." icon="hero-document-text" /></th>
 
                 <th class="w-28">
-                  <.sortable_th
-                    label="Issued On"
-                    field={:issued_on}
-                  />
+                  <.sortable_th label="Issued On" field={:issued_on} icon="hero-calendar" />
                 </th>
 
-                <th>To</th>
+                <th><.col_head label="To" icon="hero-building-office" /></th>
 
-                <th class="w-60">Route</th>
+                <th class="w-60"><.col_head label="Route" icon="hero-map" /></th>
 
                 <th class="w-32">
-                  <.sortable_th
-                    label="Value"
-                    field={:value}
-                  />
+                  <.sortable_th label="Value" field={:value} icon="hero-banknotes" />
                 </th>
 
-                <th class="w-28">Status</th>
+                <th class="w-28"><.col_head label="Status" icon="hero-signal" /></th>
 
-                <th class="w-52">Actions</th>
+                <th class="w-52"><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
 
@@ -418,7 +397,7 @@ defmodule QuantumBillingWeb.EWayBillsLive do
                 id={"ewb-#{row.ewb_no}"}
                 class={table_row_class()}
               >
-                <td class="whitespace-nowrap text-base-content/45 tabular-nums">
+                <td class="whitespace-nowrap text-center text-(--qb-faint) tabular-nums">
                   {@row_offset + index + 1}
                 </td>
 
@@ -539,7 +518,10 @@ defmodule QuantumBillingWeb.EWayBillsLive do
           </table>
         </div>
 
-        <div :if={not @empty?} class="mt-auto flex items-center justify-end pt-4">
+        <div
+          :if={not @empty?}
+          class="mt-auto flex items-center justify-end border-t border-base-300 px-2 py-1.5"
+        >
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>

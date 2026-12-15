@@ -16,7 +16,7 @@ defmodule QuantumBillingWeb.ClientsComponents do
   ]
 
   @doc """
-  Renders a circular initials chip for a client, with a background color
+  Renders a small square initials chip for a client (Twenty's record logo), with a background color
   derived deterministically from the client name.
   """
   attr :name, :string, required: true
@@ -30,7 +30,11 @@ defmodule QuantumBillingWeb.ClientsComponents do
 
     ~H"""
     <span
-      class={[QuantumBillingWeb.SharedComponents.avatar_class(), "shrink-0 text-white", @color]}
+      class={[
+        "flex size-5 shrink-0 items-center justify-center rounded-sm text-[0.5625rem]",
+        "font-semibold text-white",
+        @color
+      ]}
       aria-hidden="true"
     >
       {@initials}

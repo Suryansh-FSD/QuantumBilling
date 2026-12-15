@@ -105,18 +105,29 @@ defmodule QuantumBillingWeb.CoreComponents do
   """
   attr :rest, :global, include: ~w(href navigate patch method download name value disabled)
   attr :class, :any
-  attr :variant, :string, values: ~w(primary)
+  attr :variant, :string, values: ~w(primary secondary ghost)
+  attr :size, :string, default: "md", values: ~w(sm md)
   slot :inner_block, required: true
 
+  # Twenty-sized: 28px by default, 24px for toolbar buttons (`size="sm"`).
   def button(%{rest: rest} = assigns) do
     variants = %{
       "primary" => "btn-primary",
+      "secondary" =>
+        "border-base-300 bg-base-100 font-normal text-base-content/80 shadow-none hover:bg-base-200",
+      "ghost" => "btn-ghost font-normal text-base-content/70",
       nil => "btn-primary btn-soft"
     }
 
+    sizes = %{"sm" => "h-6 min-h-6 px-2", "md" => "h-7 min-h-7 px-2.5"}
+
     assigns =
       assign_new(assigns, :class, fn ->
-        ["btn h-9 min-h-9 gap-2 text-sm font-medium", Map.fetch!(variants, assigns[:variant])]
+        [
+          "btn gap-1.5 text-sm font-medium",
+          Map.fetch!(sizes, assigns.size),
+          Map.fetch!(variants, assigns[:variant])
+        ]
       end)
 
     if rest[:href] || rest[:navigate] || rest[:patch] do
@@ -391,26 +402,36 @@ defmodule QuantumBillingWeb.CoreComponents do
   end
 
   @doc """
-  Renders a header with title.
+  The page's top bar, Twenty style: an optional icon and a small breadcrumb
+  title on the left, a muted subtitle beside it on wide screens, actions on
+  the right.
   """
+  attr :icon, :string, default: nil, doc: "a hero icon shown before the title"
+  attr :class, :any, default: nil
   slot :inner_block, required: true
   slot :subtitle
   slot :actions
 
   def header(assigns) do
     ~H"""
-    <header class={[@actions != [] && "flex items-center justify-between gap-6", "pb-2"]}>
-      <div>
-        <h1 class="text-xl font-semibold tracking-tight">
+    <header class={[
+      "mb-2 flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-1",
+      @class
+    ]}>
+      <div class="flex min-w-0 items-center gap-2">
+        <.icon :if={@icon} name={@icon} class="size-4 shrink-0 text-base-content/60" />
+        <h1 class="truncate text-sm font-medium text-base-content">
           {render_slot(@inner_block)}
         </h1>
 
-        <p :if={@subtitle != []} class="mt-1 text-sm text-base-content/60">
+        <p :if={@subtitle != []} class="hidden truncate text-sm text-base-content/45 md:block">
           {render_slot(@subtitle)}
         </p>
       </div>
 
-      <div class="flex-none">{render_slot(@actions)}</div>
+      <div :if={@actions != []} class="flex flex-none flex-wrap items-center gap-1.5">
+        {render_slot(@actions)}
+      </div>
     </header>
     """
   end

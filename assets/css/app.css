@@ -41,10 +41,10 @@
 
   --text-2xs: 0.65625rem; /* 10.5px — caps labels */
   --text-2xs--line-height: 0.875rem;
-  --text-xs: 0.6875rem; /* 11px — badges, hints */
+  --text-xs: 0.75rem; /* 12px — badges, hints */
   --text-xs--line-height: 1rem;
-  --text-sm: 0.765625rem; /* 12.25px — body, table cells, buttons, inputs */
-  --text-sm--line-height: 1.15rem; /* ~1.5 */
+  --text-sm: 0.8125rem; /* 13px — body, table cells, buttons, inputs (Twenty's size) */
+  --text-sm--line-height: 1.25rem;
   --text-base: 0.84375rem; /* 13.5px */
   --text-base--line-height: 1.25rem;
   --text-lg: 0.9375rem; /* 15px — section headings */
@@ -74,8 +74,8 @@
   --color-base-200: oklch(17.5% 0.006 285.885);
   --color-base-300: oklch(30% 0.006 286.033);
   --color-base-content: oklch(96.7% 0.001 286.375);
-  --color-primary: oklch(96.7% 0.001 286.375);
-  --color-primary-content: oklch(21% 0.006 285.885);
+  --color-primary: #5b80f0; /* the blue accent, lifted for a dark page */
+  --color-primary-content: #ffffff;
   --color-secondary: oklch(44% 0.017 285.786);
   --color-secondary-content: oklch(98% 0 0);
   --color-accent: oklch(55% 0.014 285.938);
@@ -90,11 +90,11 @@
   --color-warning-content: oklch(21% 0.006 285.885);
   --color-error: oklch(67% 0.17 17.585);
   --color-error-content: oklch(21% 0.006 285.885);
-  --radius-selector: 0.5rem;
-  --radius-field: 0.5rem; /* 8px inputs and buttons */
-  --radius-box: 0.75rem; /* 12px cards */
+  --radius-selector: 0.25rem;
+  --radius-field: 0.25rem; /* 4px inputs and buttons */
+  --radius-box: 0.5rem; /* 8px cards and menus */
   --size-selector: 0.21875rem;
-  --size-field: 0.21875rem;
+  --size-field: 0.2rem; /* 32px daisyUI fields */
   --border: 1px;
   --depth: 0;
   --noise: 0;
@@ -106,10 +106,10 @@
   prefersdark: false;
   color-scheme: "light";
   --color-base-100: #ffffff; /* cards */
-  --color-base-200: #f9fafb; /* page */
-  --color-base-300: #e5e7eb; /* hairlines */
-  --color-base-content: #111827;
-  --color-primary: #111827;
+  --color-base-200: #fbfbfb; /* page */
+  --color-base-300: #ebebeb; /* hairlines */
+  --color-base-content: #333333;
+  --color-primary: #3e63dd; /* the blue accent */
   --color-primary-content: #ffffff;
   --color-secondary: #6b7280;
   --color-secondary-content: #ffffff;
@@ -125,11 +125,11 @@
   --color-warning-content: oklch(98% 0.022 95.277);
   --color-error: oklch(58% 0.19 17.585);
   --color-error-content: oklch(98% 0.015 12.422);
-  --radius-selector: 0.5rem;
-  --radius-field: 0.5rem; /* 8px inputs and buttons */
-  --radius-box: 0.75rem; /* 12px cards */
+  --radius-selector: 0.25rem;
+  --radius-field: 0.25rem; /* 4px inputs and buttons */
+  --radius-box: 0.5rem; /* 8px cards and menus */
   --size-selector: 0.21875rem;
-  --size-field: 0.21875rem;
+  --size-field: 0.2rem; /* 32px daisyUI fields */
   --border: 1px;
   --depth: 0;
   --noise: 0;
@@ -139,9 +139,9 @@
    the values these classes used before, so its look is unchanged for now. */
 :root,
 [data-theme="light"] {
-  --qb-faint: #9ca3af; /* column headers, row numbers */
-  --qb-head-bg: #f9fafb; /* header band */
-  --qb-row-hover: #f3f4f6;
+  --qb-faint: #999999; /* row numbers, header icons */
+  --qb-head-bg: #ffffff; /* header band */
+  --qb-row-hover: #f7f7f7;
   --qb-field-focus: #6b7280; /* focus darkens the border, no glow; 4.8:1 on white (WCAG 1.4.11) */
 }
 
@@ -242,7 +242,7 @@ button:focus-visible,
 [role="button"]:focus-visible,
 .btn:focus-visible,
 a.btn:focus-visible {
-  outline: 2px solid oklch(55% 0.15 260);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 

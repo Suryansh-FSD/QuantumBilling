@@ -260,32 +260,22 @@ defmodule QuantumBillingWeb.RecurringLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <.header>
+      <.header icon="hero-arrow-path">
         Recurring Billing
         <:subtitle>Automate scheduled GST invoices for retainers and subscriptions</:subtitle>
 
         <:actions>
-          <div class="flex items-center gap-2">
-            <button
-              type="button"
-              phx-click="run_now"
-              class={action_button_class()}
-            >
-              <.icon name="hero-play" class="size-4" /> Run Pending Now
-            </button>
+          <button type="button" phx-click="run_now" class={secondary_button_class()}>
+            <.icon name="hero-play" class="size-3.5" /> Run Pending Now
+          </button>
 
-            <button
-              type="button"
-              phx-click="toggle_modal"
-              class={action_button_class()}
-            >
-              <.icon name="hero-plus" class="size-4" /> New Recurring Profile
-            </button>
-          </div>
+          <button type="button" phx-click="toggle_modal" class={action_button_class()}>
+            <.icon name="hero-plus" class="size-3.5" /> New Recurring Profile
+          </button>
         </:actions>
       </.header>
 
-      <.card padding="px-3 pt-1 pb-2" class="flex flex-1 flex-col">
+      <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
           :if={@profiles == []}
           class="flex-1 justify-center"
@@ -298,13 +288,13 @@ defmodule QuantumBillingWeb.RecurringLive do
           <table class="table table-fixed">
             <thead>
               <tr class={table_head_class()}>
-                <th>Profile Title</th>
-                <th>Client</th>
-                <th>Frequency</th>
-                <th>Next Run Date</th>
-                <th>Auto-Email PDF</th>
-                <th>Status</th>
-                <th>Actions</th>
+                <th><.col_head label="Profile Title" icon="hero-tag" /></th>
+                <th><.col_head label="Client" icon="hero-building-office" /></th>
+                <th><.col_head label="Frequency" icon="hero-arrow-path" /></th>
+                <th><.col_head label="Next Run Date" icon="hero-calendar" /></th>
+                <th><.col_head label="Auto-Email PDF" icon="hero-envelope" /></th>
+                <th><.col_head label="Status" icon="hero-signal" /></th>
+                <th><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
