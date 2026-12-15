@@ -50,7 +50,6 @@ defmodule QuantumBillingWeb.SettingsLive do
      |> assign_organization(Settings.get_organization())
      |> assign(:deliveries, [])
      |> assign(:templates, [])
-     |> assign(:open_tools, nil)
      |> allow_upload(:logo,
        accept: Uploads.accepted_extensions(),
        max_entries: 1,
@@ -274,22 +273,6 @@ defmodule QuantumBillingWeb.SettingsLive do
   defp editing?(_form), do: false
 
   # Invoice design list actions; editing happens in InvoiceTemplateDesignLive.
-
-  # Text tools: write the design's page setup, not a settings column.
-
-  def handle_event("toggle_text_tools", %{"id" => id}, socket) do
-    open = if to_string(socket.assigns.open_tools) == id, do: nil, else: template_id(id)
-
-    {:noreply, assign(socket, :open_tools, open)}
-  end
-
-  def handle_event("update_page", %{"template_id" => id, "page" => params}, socket) do
-    {:noreply, save_page(socket, id, &Layout.cast_page(&1, params))}
-  end
-
-  def handle_event("reset_text", %{"id" => id}, socket) do
-    {:noreply, save_page(socket, id, fn _page -> Layout.default_page() end)}
-  end
 
   # New design: the starter gallery and Import
 
@@ -765,30 +748,6 @@ defmodule QuantumBillingWeb.SettingsLive do
     ]
     |> Enum.map(fn {key, label} -> "#{Map.get(counts, key, 0)} #{label}" end)
     |> Enum.join(", ")
-  end
-
-  # Re-read rather than trusting the assign, which may be stale.
-  defp save_page(socket, id, fun) do
-    case Templates.get_template(id) do
-      nil ->
-        assign_templates(socket)
-
-      template ->
-        doc = Templates.document_of(template)
-        doc = %{doc | page: fun.(doc.page)}
-
-        case Templates.update_template(template, %{"layout_xml" => Layout.to_xml(doc)}) do
-          {:ok, _template} -> assign_templates(socket)
-          {:error, _changeset} -> put_flash(socket, :error, "That change could not be saved.")
-        end
-    end
-  end
-
-  defp template_id(id) do
-    case Integer.parse(id) do
-      {parsed, ""} -> parsed
-      _other -> id
-    end
   end
 
   # A stale id re-reads instead of erroring.
@@ -2292,7 +2251,6 @@ defmodule QuantumBillingWeb.SettingsLive do
           templates={@templates}
           invoice={@sample}
           logo={@organization.doc_logo_path}
-          open_tools={@open_tools}
         />
       </div>
     </div>

@@ -669,15 +669,10 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
   The text tools: a toolbar over every typographic setting of one design.
 
   Fields are named after `InvoiceDoc.Layout.page_attrs/0`, so params go straight
-  to `Layout.cast_page/2`. `template_id` names the design being edited.
-  `collapsible` folds it behind a summary; the open state is a parent assign,
-  because a re-render would snap a `<details>` shut.
+  to `Layout.cast_page/2`.
   """
   attr :id, :string, default: "text-tools"
   attr :page, :map, required: true
-  attr :template_id, :any, default: nil
-  attr :collapsible, :boolean, default: false
-  attr :open, :boolean, default: true
   attr :class, :string, default: nil
 
   def text_tools(assigns) do
@@ -697,35 +692,7 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
 
     ~H"""
     <div class={["rounded-box border border-base-300 bg-base-200/60", @class]}>
-      <button
-        :if={@collapsible}
-        type="button"
-        phx-click="toggle_text_tools"
-        phx-value-id={@template_id}
-        aria-expanded={to_string(@open)}
-        aria-controls={@id}
-        class="flex w-full items-center gap-1.5 rounded-box px-2 py-1.5 text-left text-xs transition-colors hover:bg-base-300/50"
-      >
-        <.icon
-          name="hero-chevron-right"
-          class={["size-3.5 shrink-0 text-base-content/45 transition-transform", @open && "rotate-90"]}
-        />
-        <span class="font-medium">Text tools</span>
-        <span class="ml-auto truncate text-2xs text-base-content/50">{summary(@page)}</span>
-      </button>
-
-      <form
-        :if={@open}
-        id={@id}
-        phx-change="update_page"
-        class={[
-          "flex flex-col gap-1.5 p-1.5",
-          @collapsible && "border-t border-base-300"
-        ]}
-      >
-        <%!-- Which design this toolbar edits. --%>
-        <input :if={@template_id} type="hidden" name="template_id" value={@template_id} />
-
+      <form id={@id} phx-change="update_page" class="flex flex-col gap-1.5 p-1.5">
         <.tool_row label="Body">
           <label class="flex items-center">
             <span class="sr-only">Typeface</span>
@@ -938,7 +905,6 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
           <button
             type="button"
             phx-click="reset_text"
-            phx-value-id={@template_id}
             title="Clear formatting"
             class="ml-auto flex h-7 items-center gap-1.5 rounded-field px-2 text-xs text-base-content/60 transition-colors hover:bg-base-300/60 hover:text-base-content"
           >
@@ -948,16 +914,6 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
       </form>
     </div>
     """
-  end
-
-  defp summary(page) do
-    [
-      page.font |> String.capitalize(),
-      "#{page.base_font}pt",
-      String.capitalize(page.heading_weight),
-      if(page.label_case == "upper", do: "Caps labels", else: "Plain labels")
-    ]
-    |> Enum.join(" · ")
   end
 
   attr :label, :string, required: true
@@ -1038,12 +994,12 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
   end
 
   @doc """
-  The template list on Settings › Customization: a live thumbnail per design, with its text tools. `open_tools` is the unfolded card's id.
+  The template list on Settings › Customization: a live thumbnail per design and
+  its actions. Typography is edited in the design editor, not here.
   """
   attr :templates, :list, required: true
   attr :invoice, :map, required: true
   attr :logo, :string, default: nil
-  attr :open_tools, :any, default: nil
 
   def template_list(assigns) do
     ~H"""
@@ -1070,15 +1026,6 @@ defmodule QuantumBillingWeb.InvoiceTemplateComponents do
             Default
           </span>
         </div>
-
-        <.text_tools
-          id={"text-tools-#{template.id}"}
-          page={template.document.page}
-          template_id={template.id}
-          collapsible
-          open={@open_tools == template.id}
-          class="mb-2"
-        />
 
         <div class="mt-auto flex flex-wrap items-center gap-1.5">
           <.link
