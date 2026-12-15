@@ -290,6 +290,12 @@ defmodule QuantumBillingWeb.SharedComponents do
   attr :required, :boolean, default: false
   attr :hint, :string, default: nil
   attr :class, :any, default: nil
+
+  attr :layout, :string,
+    default: "stacked",
+    values: ~w(stacked row),
+    doc: "`row` puts the label on the left and draws the control as plain text until hovered"
+
   # Lets password managers fill auth forms.
   attr :rest, :global,
     include: ~w(options prompt placeholder readonly disabled min max step rows maxlength
@@ -307,6 +313,37 @@ defmodule QuantumBillingWeb.SharedComponents do
     assigns
     |> assign(type: "number", rest: rest)
     |> field()
+  end
+
+  def field(%{layout: "row"} = assigns) do
+    assigns = assign(assigns, :errors, field_errors(assigns.field))
+
+    ~H"""
+    <div class="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-x-2">
+      <label
+        for={@field.id}
+        class="flex min-h-8 items-center truncate text-sm text-base-content/55"
+        title={@label}
+      >
+        {@label}<span :if={@required} class="ml-0.5 text-error">*</span>
+      </label>
+
+      <%!-- The fieldset gap and margin would double the row height. --%>
+      <div class="min-w-0 [&_.fieldset]:mb-0 [&_.fieldset]:gap-0.5 [&_.fieldset]:py-0">
+        <.input
+          field={@field}
+          type={@type}
+          required={@required}
+          class={[cell_control_class(@type), @class, @errors == [] && "border-transparent"]}
+          error_class="border-error focus:border-error"
+          {@rest}
+        />
+        <p :if={@hint && @errors == []} class="mt-0.5 px-2 text-2xs text-base-content/45">
+          {@hint}
+        </p>
+      </div>
+    </div>
+    """
   end
 
   def field(assigns) do
@@ -330,6 +367,21 @@ defmodule QuantumBillingWeb.SharedComponents do
     </div>
     """
   end
+
+  # The row layout's control: no border colour of its own, so the error
+  # border never competes with a transparent one.
+  @cell_control_base "w-full rounded-field border bg-transparent px-2 text-sm text-base-content " <>
+                       "placeholder:text-base-content/35 transition-colors hover:bg-base-200 " <>
+                       "focus:bg-base-100 focus:border-primary focus:outline-none " <>
+                       "disabled:text-base-content/45 disabled:hover:bg-transparent"
+
+  defp cell_control_class("select"),
+    do: "h-8 cursor-pointer appearance-none pr-7 " <> @cell_control_base
+
+  defp cell_control_class("textarea"),
+    do: "min-h-16 py-1.5 leading-relaxed " <> @cell_control_base
+
+  defp cell_control_class(_type), do: "h-8 " <> @cell_control_base
 
   defp control_class("select"), do: form_select_class()
   defp control_class("textarea"), do: form_textarea_class()

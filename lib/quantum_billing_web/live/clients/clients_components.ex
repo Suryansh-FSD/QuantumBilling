@@ -20,6 +20,7 @@ defmodule QuantumBillingWeb.ClientsComponents do
   derived deterministically from the client name.
   """
   attr :name, :string, required: true
+  attr :size, :string, default: "sm", values: ~w(sm lg)
 
   def client_avatar(assigns) do
     assigns =
@@ -31,7 +32,11 @@ defmodule QuantumBillingWeb.ClientsComponents do
     ~H"""
     <span
       class={[
-        "flex size-5 shrink-0 items-center justify-center rounded-sm text-[0.5625rem]",
+        "flex shrink-0 items-center justify-center",
+        if(@size == "lg",
+          do: "size-7 rounded-field text-xs",
+          else: "size-5 rounded-sm text-[0.5625rem]"
+        ),
         "font-semibold text-white",
         @color
       ]}

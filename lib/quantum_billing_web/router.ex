@@ -204,10 +204,10 @@ defmodule QuantumBillingWeb.Router do
       live "/quotations/:id/edit", QuotationNewLive, :edit
       live "/quotations/:id", QuotationShowLive, :show
       live "/clients", ClientsLive, :index
-      live "/clients/new", ClientNewLive, :new
+      live "/clients/new", ClientsLive, :new
       live "/clients/import", ClientImportLive, :new
       # Before "/clients/:id", or "new", "import" and "<id>/edit" would all match it.
-      live "/clients/:id/edit", ClientNewLive, :edit
+      live "/clients/:id/edit", ClientsLive, :edit
       live "/clients/:id", ClientShowLive, :show
       live "/e-way-bills", EWayBillsLive, :index
       live "/e-way-bills/new", EWayBillNewLive, :index

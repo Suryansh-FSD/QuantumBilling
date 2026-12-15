@@ -45,7 +45,7 @@ defmodule QuantumBillingWeb.ClientsLiveTest do
     assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(build_conn(), ~p"/clients")
   end
 
-  test "the Add New Client button links to the form", %{conn: conn} do
+  test "the Create button links to the client panel", %{conn: conn} do
     {:ok, _view, html} = live(conn, ~p"/clients")
 
     assert html =~ ~s(href="/clients/new")

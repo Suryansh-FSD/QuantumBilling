@@ -2,6 +2,10 @@ defmodule QuantumBillingWeb.ClientsLive do
   @moduledoc """
   The Clients list: search, status filter, sorting and pagination, all in
   the database via `Clients.page/1`.
+
+  `/clients/new` and `/clients/:id/edit` open `ClientFormComponent` in a side
+  panel over the list. A new client shows as an "Untitled" draft row until
+  the panel has saved it.
   """
   use QuantumBillingWeb, :live_view
 
@@ -11,7 +15,9 @@ defmodule QuantumBillingWeb.ClientsLive do
     only: [custom_cell: 1, custom_filters: 1, list_definitions: 1, put_filter: 4]
 
   alias QuantumBilling.Clients
+  alias QuantumBilling.Clients.Client
   alias QuantumBilling.CustomFields
+  alias QuantumBillingWeb.ClientFormComponent
 
   @per_page 10
 
@@ -36,7 +42,34 @@ defmodule QuantumBillingWeb.ClientsLive do
      |> assign(:sort_dir, :asc)
      |> assign(:page, 1)
      |> assign(:per_page, @per_page)
+     |> assign(:panel_client, nil)
+     |> assign(:draft_name, nil)
      |> load_page()}
+  end
+
+  def handle_params(params, _url, socket) do
+    {:noreply, apply_action(socket, socket.assigns.live_action, params)}
+  end
+
+  defp apply_action(socket, :index, _params) do
+    assign(socket, page_title: "Clients", panel_client: nil, draft_name: nil)
+  end
+
+  defp apply_action(socket, :new, _params) do
+    assign(socket, page_title: "New Client", panel_client: %Client{}, draft_name: nil)
+  end
+
+  # Navigate rather than raise on a missing id: the link may be stale.
+  defp apply_action(socket, :edit, %{"id" => id}) do
+    case Clients.get_client(id) do
+      nil ->
+        socket
+        |> put_flash(:error, "That client no longer exists.")
+        |> push_navigate(to: ~p"/clients")
+
+      client ->
+        assign(socket, page_title: "Edit #{client.name}", panel_client: client, draft_name: nil)
+    end
   end
 
   def handle_event("search", %{"q" => q}, socket) do
@@ -148,6 +181,32 @@ defmodule QuantumBillingWeb.ClientsLive do
     end
   end
 
+  # The draft is now a client: its row replaces the draft row, and the URL
+  # follows it so a reload reopens it.
+  def handle_info({ClientFormComponent, {:created, client}}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, "#{client.name} added.")
+     |> load_page()
+     |> push_patch(to: ~p"/clients/#{client.id}/edit")}
+  end
+
+  def handle_info({ClientFormComponent, {:updated, _client}}, socket) do
+    {:noreply, load_page(socket)}
+  end
+
+  def handle_info({ClientFormComponent, {:done, client, outcome}}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, "#{client.name} #{if outcome == :created, do: "added", else: "saved"}.")
+     |> load_page()
+     |> push_patch(to: ~p"/clients")}
+  end
+
+  def handle_info({ClientFormComponent, {:draft_name, name}}, socket) do
+    {:noreply, assign(socket, :draft_name, name)}
+  end
+
   # Re-read so search, filter and sort still apply.
   def handle_info({event, _client}, socket)
       when event in [
@@ -198,7 +257,7 @@ defmodule QuantumBillingWeb.ClientsLive do
         <:subtitle>Manage your clients and their details</:subtitle>
 
         <:actions>
-          <.link id="clients-create" navigate={~p"/clients/new"} class={action_button_class()}>
+          <.link id="clients-create" patch={~p"/clients/new"} class={action_button_class()}>
             <.icon name="hero-plus" class="size-3.5" /> Create
           </.link>
         </:actions>
@@ -253,7 +312,7 @@ defmodule QuantumBillingWeb.ClientsLive do
 
       <.card padding="p-0" class="flex flex-1 flex-col overflow-hidden">
         <.empty_state
-          :if={@empty?}
+          :if={@empty? and @live_action != :new}
           class="flex-1 justify-center"
           icon="hero-users"
           title={
@@ -270,7 +329,11 @@ defmodule QuantumBillingWeb.ClientsLive do
         >
           <:action :if={@search == "" and @status_filter == "All Status" and @custom_filter == %{}}>
             <div class="flex flex-wrap items-center justify-center gap-2">
-              <.link navigate={~p"/clients/new"} class={secondary_button_class()}>
+              <.link
+                id="clients-empty-add"
+                patch={~p"/clients/new"}
+                class={secondary_button_class()}
+              >
                 <.icon name="hero-plus" class="size-3.5" /> Add a Client
               </.link>
               <.link
@@ -283,7 +346,7 @@ defmodule QuantumBillingWeb.ClientsLive do
             </div>
           </:action>
         </.empty_state>
-        <div :if={not @empty?}>
+        <div :if={not @empty? or @live_action == :new}>
           <div class={@column_definitions != [] && "overflow-x-auto"}>
             <table class={["table table-fixed", @column_definitions != [] && "min-w-[64rem]"]}>
               <thead>
@@ -320,10 +383,33 @@ defmodule QuantumBillingWeb.ClientsLive do
               </thead>
 
               <tbody>
+                <tr :if={@live_action == :new} id="clients-draft" class={table_row_class()}>
+                  <td class="text-center text-primary">
+                    <.icon name="hero-plus" class="size-3.5" />
+                  </td>
+                  <td class="bg-primary/5 outline-1 -outline-offset-1 outline-primary/50">
+                    <div class="flex min-w-0 items-center gap-2">
+                      <.client_avatar name={blank_to(@draft_name, "Untitled")} />
+                      <span class={[
+                        "truncate font-medium",
+                        blank?(@draft_name) && "text-base-content/40"
+                      ]}>
+                        {blank_to(@draft_name, "Untitled")}
+                      </span>
+                    </div>
+                  </td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td></td>
+                  <td :for={_definition <- @column_definitions}></td>
+                  <td></td>
+                  <td></td>
+                </tr>
                 <tr
                   :for={{row, index} <- Enum.with_index(@rows)}
                   id={"client-#{row.id}"}
-                  class={table_row_class()}
+                  class={[table_row_class(), editing?(@panel_client, row) && "bg-primary/5"]}
                 >
                   <td class="whitespace-nowrap text-center text-(--qb-faint) tabular-nums">
                     {@row_offset + index + 1}
@@ -392,7 +478,10 @@ defmodule QuantumBillingWeb.ClientsLive do
                           class="dropdown-content menu z-20 w-52 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg"
                         >
                           <li>
-                            <.link navigate={~p"/clients/#{row.id}/edit"}>
+                            <.link
+                              id={"edit-client-#{row.id}"}
+                              patch={~p"/clients/#{row.id}/edit"}
+                            >
                               <.icon name="hero-pencil-square" class="size-4" /> Edit client
                             </.link>
                           </li>
@@ -454,12 +543,12 @@ defmodule QuantumBillingWeb.ClientsLive do
         </div>
 
         <div
-          :if={not @empty?}
+          :if={not @empty? or @live_action == :new}
           class="mt-auto flex items-center justify-between border-t border-base-300 px-2 py-1.5"
         >
           <.link
             id="clients-add-new"
-            navigate={~p"/clients/new"}
+            patch={~p"/clients/new"}
             class="inline-flex items-center gap-1 text-sm text-base-content/50 hover:text-base-content"
           >
             <.icon name="hero-plus" class="size-3.5" /> Add New
@@ -467,7 +556,27 @@ defmodule QuantumBillingWeb.ClientsLive do
           <.pagination current_page={@page} has_next={@has_next} fit_rows />
         </div>
       </.card>
+
+      <Layouts.side_panel
+        :if={@panel_client}
+        id="client-panel"
+        label={@page_title}
+        on_close={JS.patch(~p"/clients")}
+      >
+        <.live_component
+          module={ClientFormComponent}
+          id="client-panel-form"
+          client={@panel_client}
+          current_scope={@current_scope}
+        />
+      </Layouts.side_panel>
     </Layouts.app>
     """
   end
+
+  defp editing?(%Client{id: id}, %{id: id}) when not is_nil(id), do: true
+  defp editing?(_panel_client, _row), do: false
+
+  defp blank?(value), do: value in [nil, ""]
+  defp blank_to(value, default), do: if(blank?(value), do: default, else: value)
 end

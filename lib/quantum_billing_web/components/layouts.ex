@@ -1289,4 +1289,74 @@ defmodule QuantumBillingWeb.Layouts do
     </dialog>
     """
   end
+
+  @doc """
+  A record panel docked on the right, over the page, as in Twenty. Closes
+  with its close button or Escape; `expandable` adds a button that widens it
+  to the whole window, for editors with line items.
+
+  `on_close` runs after the focused input is left, so a blur-saved field
+  is pushed before the panel goes.
+  """
+  attr :id, :string, required: true
+  attr :on_close, JS, required: true
+  attr :expandable, :boolean, default: false
+  attr :expanded, :boolean, default: false, doc: "open at full width"
+  attr :label, :string, required: true, doc: "the panel's accessible name"
+  slot :actions, doc: "top bar controls, on the right"
+  slot :inner_block, required: true
+
+  def side_panel(assigns) do
+    assigns =
+      assign(assigns, :close, JS.focus(to: "##{assigns.id}-close") |> JS.concat(assigns.on_close))
+
+    ~H"""
+    <aside
+      id={@id}
+      role="dialog"
+      aria-label={@label}
+      data-expanded={@expanded}
+      phx-window-keydown={@close}
+      phx-key="Escape"
+      phx-mounted={
+        JS.transition(
+          {"ease-out duration-200", "translate-x-6 opacity-0", "translate-x-0 opacity-100"},
+          time: 200
+        )
+      }
+      class={[
+        "fixed inset-0 z-40 flex flex-col bg-base-100 shadow-2xl transition-[width] duration-200",
+        "sm:inset-y-2 sm:right-2 sm:left-auto sm:w-[35rem] sm:rounded-box sm:border sm:border-base-300",
+        "sm:data-expanded:w-[calc(100vw-1rem)]"
+      ]}
+    >
+      <div class="flex h-10 shrink-0 items-center gap-1 border-b border-base-300 px-2">
+        <button
+          type="button"
+          id={"#{@id}-close"}
+          phx-click={@close}
+          class="flex size-6 items-center justify-center rounded-field text-base-content/55 transition-colors hover:bg-base-200 hover:text-base-content"
+          aria-label="Close"
+          title="Close (Esc)"
+        >
+          <.icon name="hero-x-mark" class="size-4" />
+        </button>
+        <button
+          :if={@expandable}
+          type="button"
+          id={"#{@id}-expand"}
+          phx-click={JS.toggle_attribute({"data-expanded", "true"}, to: "##{@id}")}
+          class="hidden size-6 items-center justify-center rounded-field text-base-content/55 transition-colors hover:bg-base-200 hover:text-base-content sm:flex"
+          aria-label="Expand or collapse"
+          title="Expand or collapse"
+        >
+          <.icon name="hero-arrows-pointing-out" class="size-4" />
+        </button>
+        <div class="ml-auto flex items-center gap-1.5">{render_slot(@actions)}</div>
+      </div>
+
+      <div class="min-h-0 flex-1 overflow-y-auto">{render_slot(@inner_block)}</div>
+    </aside>
+    """
+  end
 end

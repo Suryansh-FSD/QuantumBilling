@@ -142,6 +142,7 @@ defmodule QuantumBillingWeb.CustomFieldComponents do
   attr :title, :string, default: "Custom Fields"
   attr :class, :any, default: nil
   attr :grid_class, :any, default: "grid grid-cols-1 gap-3 sm:grid-cols-3"
+  attr :debounce, :string, default: "300", doc: "`phx-debounce` for the typed inputs"
 
   def custom_fields_section(assigns) do
     ~H"""
@@ -156,7 +157,12 @@ defmodule QuantumBillingWeb.CustomFieldComponents do
           <.icon name="hero-adjustments-horizontal" class="size-3.5" /> Manage fields
         </.link>
       </div>
-      <.custom_inputs form={@form} definitions={@definitions} class={@grid_class} />
+      <.custom_inputs
+        form={@form}
+        definitions={@definitions}
+        class={@grid_class}
+        debounce={@debounce}
+      />
     </section>
     """
   end
@@ -171,17 +177,24 @@ defmodule QuantumBillingWeb.CustomFieldComponents do
   attr :form, Phoenix.HTML.Form, required: true
   attr :definitions, :list, required: true
   attr :class, :any, default: "grid grid-cols-1 gap-3 sm:grid-cols-3"
+  attr :debounce, :string, default: "300", doc: "`phx-debounce` for the typed inputs"
 
   def custom_inputs(assigns) do
     ~H"""
     <div :if={@definitions != []} class={@class}>
-      <.custom_input :for={definition <- @definitions} definition={definition} form={@form} />
+      <.custom_input
+        :for={definition <- @definitions}
+        definition={definition}
+        form={@form}
+        debounce={@debounce}
+      />
     </div>
     """
   end
 
   attr :form, Phoenix.HTML.Form, required: true
   attr :definition, FieldDefinition, required: true
+  attr :debounce, :string, default: "300"
 
   def custom_input(assigns) do
     %{form: form, definition: definition} = assigns
@@ -261,6 +274,7 @@ defmodule QuantumBillingWeb.CustomFieldComponents do
               value={@value}
               rows="3"
               maxlength="5000"
+              phx-debounce={@debounce}
               errors={@errors}
               class={[form_textarea_class(), @errors != [] && form_error_class()]}
               error_class={form_error_class()}
@@ -271,6 +285,7 @@ defmodule QuantumBillingWeb.CustomFieldComponents do
               id={@id}
               name={@name}
               value={@value}
+              phx-debounce={@debounce}
               errors={@errors}
               class={[form_input_class(), @errors != [] && form_error_class()]}
               error_class={form_error_class()}

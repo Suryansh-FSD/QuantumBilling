@@ -107,21 +107,22 @@ defmodule QuantumBilling.AuditActorTest do
 
       {:ok, view, _html} = live(conn, ~p"/clients/new")
 
-      assert {:error, {:live_redirect, %{to: "/clients"}}} =
-               view
-               |> form("#client-form", %{
-                 "client" => %{
-                   "client_type" => "Unregistered",
-                   "name" => "Live Traders",
-                   "email" => "accounts@live.example",
-                   "phone" => "9876543210",
-                   "billing_line1" => "1 Main Road",
-                   "billing_city" => "Pune",
-                   "billing_state" => "Maharashtra (27)",
-                   "billing_pin" => "411001"
-                 }
-               })
-               |> render_submit()
+      view
+      |> form("#client-form", %{
+        "client" => %{
+          "client_type" => "Unregistered",
+          "name" => "Live Traders",
+          "email" => "accounts@live.example",
+          "phone" => "9876543210",
+          "billing_line1" => "1 Main Road",
+          "billing_city" => "Pune",
+          "billing_state" => "Maharashtra (27)",
+          "billing_pin" => "411001"
+        }
+      })
+      |> render_submit()
+
+      assert_patch(view, ~p"/clients")
 
       assert [log] =
                Enum.filter(entries("client_created"), &(&1.details["label"] == "Live Traders"))
