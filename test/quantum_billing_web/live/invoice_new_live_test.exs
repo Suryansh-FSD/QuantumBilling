@@ -96,16 +96,25 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
   end
 
   describe "page" do
-    test "renders every numbered section", %{conn: conn} do
-      {:ok, _view, html} = live(conn, ~p"/invoices/new")
+    test "renders every section", %{conn: conn} do
+      {:ok, view, html} = live(conn, ~p"/invoices/new")
 
       assert html =~ "Create New GST Invoice"
-      assert html =~ "Invoice Details"
-      assert html =~ "Client Details"
-      assert html =~ "Item Details"
-      assert html =~ "Additional Information"
+
+      for section <- ~w(details client items notes) do
+        assert has_element?(view, "#invoice-section-#{section}")
+      end
+
       assert html =~ "Invoice Summary"
       assert html =~ "From (Your Company)"
+    end
+
+    test "opens as a narrow side panel, with Expand to widen it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      assert has_element?(view, "#invoice-panel")
+      refute has_element?(view, "#invoice-panel[data-expanded]")
+      assert has_element?(view, "#invoice-panel-expand")
     end
 
     test "shows the number that will be assigned", %{conn: conn} do
@@ -212,7 +221,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
     defp rows(html) do
       html
       |> LazyHTML.from_fragment()
-      |> LazyHTML.query("#invoice-items tr[id^=invoice-item-]")
+      |> LazyHTML.query("#invoice-items [data-item-row]")
       |> Enum.count()
     end
 

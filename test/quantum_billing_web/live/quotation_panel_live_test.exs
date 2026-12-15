@@ -50,6 +50,19 @@ defmodule QuantumBillingWeb.QuotationPanelLiveTest do
     assert has_element?(view, ~s(#quotation-save-status[data-status="draft"]))
   end
 
+  test "the panel opens narrow, in sections, with the lines as cards", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/quotations/new")
+
+    refute has_element?(view, "#quotation-panel[data-expanded]")
+    assert has_element?(view, "#quotation-panel-expand")
+
+    for section <- ~w(details client items notes) do
+      assert has_element?(view, "#quotation-section-#{section}")
+    end
+
+    assert has_element?(view, "#quotation-section-items #quotation-item-0[data-item-row]")
+  end
+
   test "opening and closing the panel creates nothing", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/quotations/new")
 

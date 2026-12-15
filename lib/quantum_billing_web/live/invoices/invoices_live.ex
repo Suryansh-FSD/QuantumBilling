@@ -599,7 +599,6 @@ defmodule QuantumBillingWeb.InvoicesLive do
         id="invoice-panel"
         label={@page_title}
         expandable
-        expanded
         on_close={JS.push("autosave", target: "#invoice-form") |> JS.patch(~p"/invoices")}
       >
         <.live_component

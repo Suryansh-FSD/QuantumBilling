@@ -514,7 +514,6 @@ defmodule QuantumBillingWeb.QuotationsLive do
         id="quotation-panel"
         label={@page_title}
         expandable
-        expanded
         on_close={JS.push("autosave", target: "#quotation-form") |> JS.patch(~p"/quotations")}
       >
         <.live_component

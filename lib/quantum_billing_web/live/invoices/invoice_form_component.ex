@@ -516,7 +516,7 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
           </div>
         </div>
 
-        <div class="grid grid-cols-1 gap-3 @4xl:grid-cols-3">
+        <div class="grid grid-cols-1 gap-3 @4xl:grid-cols-3 @4xl:items-start">
           <.form
             :let={f}
             for={@form}
@@ -525,71 +525,71 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
             phx-submit="save"
             phx-target={@myself}
             phx-hook=".SaveOnLeave"
-            class="space-y-3 @4xl:col-span-2"
+            class="@4xl:col-span-2"
           >
-            <.card padding="p-4">
-              <.step_heading step={1} title="Invoice Details" />
+            <.panel_section id="invoice-section-details" title="Details" icon="hero-document-text">
+              <.field
+                field={f[:invoice_type]}
+                label="Invoice Type"
+                type="select"
+                layout="row"
+                required
+                options={Invoices.invoice_types()}
+              />
+              <%!-- Frozen onto the invoice on save, so editable only while a draft. --%>
+              <.field
+                :if={@template_options != []}
+                field={f[:template_id]}
+                label="Design"
+                type="select"
+                layout="row"
+                options={@template_options}
+                disabled={@invoice.status != "Draft"}
+                hint={
+                  if @invoice.status != "Draft",
+                    do: "Locked — this invoice keeps the design it was issued with."
+                }
+              />
+              <.number_row
+                id="invoice-number"
+                label="Invoice No."
+                value={
+                  @invoice.invoice_number ||
+                    Settings.next_invoice_number(@organization, f[:invoice_date].value)
+                }
+                hint={
+                  if @invoice.id,
+                    do: "Fixed once issued — it belongs to the numbering series.",
+                    else: "Assigned on save. Change the series in Settings."
+                }
+              />
+              <.field
+                field={f[:invoice_date]}
+                label="Invoice Date"
+                type="date"
+                layout="row"
+                required
+              />
+              <.field
+                :if={!@vat?}
+                field={f[:place_of_supply]}
+                label="Place of Supply"
+                type="select"
+                layout="row"
+                required
+                prompt="Select state"
+                options={EWayBillForm.states()}
+              />
+              <.field
+                field={f[:payment_terms]}
+                label="Payment Terms"
+                type="select"
+                layout="row"
+                options={Invoices.payment_terms()}
+              />
+              <.field field={f[:due_date]} label="Due Date" type="date" layout="row" />
 
-              <div class="grid grid-cols-1 gap-3 @md:grid-cols-2 @2xl:grid-cols-3">
-                <.field
-                  field={f[:invoice_type]}
-                  label="Invoice Type"
-                  type="select"
-                  required
-                  options={Invoices.invoice_types()}
-                />
-                <%!-- Frozen onto the invoice on save, so editable only while a draft. --%>
-                <.field
-                  :if={@template_options != []}
-                  field={f[:template_id]}
-                  label="Design"
-                  type="select"
-                  options={@template_options}
-                  disabled={@invoice.status != "Draft"}
-                  hint={
-                    if @invoice.status != "Draft",
-                      do: "Locked — this invoice keeps the design it was issued with."
-                  }
-                />
-                <div>
-                  <span class="mb-1.5 block text-xs font-medium text-base-content/60">
-                    Invoice No.<span class="ml-0.5 text-error">*</span>
-                  </span>
-
-                  <div
-                    id="invoice-number"
-                    class="flex h-8 items-center rounded-field border border-base-300 bg-base-200 px-2.5 text-sm font-medium"
-                  >
-                    {@invoice.invoice_number ||
-                      Settings.next_invoice_number(@organization, f[:invoice_date].value)}
-                  </div>
-
-                  <p class="mt-1 text-2xs text-base-content/45">
-                    {if @invoice.id,
-                      do: "Fixed once issued — it belongs to the numbering series.",
-                      else: "Assigned on save. Change the series in Settings."}
-                  </p>
-                </div>
-                <.field field={f[:invoice_date]} label="Invoice Date" type="date" required />
-                <.field
-                  :if={!@vat?}
-                  field={f[:place_of_supply]}
-                  label="Place of Supply"
-                  type="select"
-                  required
-                  prompt="Select state"
-                  options={EWayBillForm.states()}
-                />
-                <.field
-                  field={f[:payment_terms]}
-                  label="Payment Terms"
-                  type="select"
-                  options={Invoices.payment_terms()}
-                />
-                <.field field={f[:due_date]} label="Due Date" type="date" />
-              </div>
-
-              <div id="invoice-reverse-charge" class="mt-3">
+              <div id="invoice-reverse-charge" class="px-2 pt-2">
                 <.toggle
                   field={f[:reverse_charge]}
                   label="Reverse charge"
@@ -609,64 +609,64 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
                 definitions={@custom_definitions}
                 object="invoice"
                 current_scope={@current_scope}
-                class="mt-4 border-t border-base-300 pt-4"
+                class="mt-3 border-t border-base-300 px-2 pt-3"
               />
-            </.card>
+            </.panel_section>
 
-            <.client_section
-              form={f}
-              vat?={@vat?}
-              clients={@clients}
-              client_search={@client_search}
-              truncated?={@client_options_truncated?}
-              gstin_hint={@gstin_hint}
-              target={@myself}
-            />
+            <.panel_section id="invoice-section-client" title="Client" icon="hero-user">
+              <.client_section
+                form={f}
+                vat?={@vat?}
+                clients={@clients}
+                client_search={@client_search}
+                truncated?={@client_options_truncated?}
+                gstin_hint={@gstin_hint}
+                target={@myself}
+              />
+            </.panel_section>
 
-            <.items_section
-              form={f}
-              vat?={@vat?}
-              hsn={@hsn}
-              tax_rates={@tax_rates}
-              currency={@currency}
-              summary={@summary}
-              item_definitions={@item_definitions}
-              target={@myself}
-            />
+            <.panel_section id="invoice-section-items" title="Items" icon="hero-list-bullet">
+              <.items_section
+                form={f}
+                vat?={@vat?}
+                hsn={@hsn}
+                tax_rates={@tax_rates}
+                currency={@currency}
+                summary={@summary}
+                item_definitions={@item_definitions}
+                target={@myself}
+              />
+            </.panel_section>
 
-            <.card padding="p-4">
-              <.step_heading step={4} title="Additional Information" />
-
-              <div class="grid grid-cols-1 gap-3 @2xl:grid-cols-3">
-                <.field
-                  field={f[:remarks]}
-                  label="Remarks"
-                  type="textarea"
-                  rows="4"
-                  placeholder="Enter remarks (if any)"
-                />
-                <.field
-                  field={f[:terms]}
-                  label="Terms & Conditions"
-                  type="textarea"
-                  rows="4"
-                  placeholder="Enter terms and conditions (if any)"
-                />
-                <div>
-                  <span class="mb-1.5 block text-xs font-medium text-base-content/60">
-                    Attachments
-                  </span>
-
-                  <div class="flex h-[6.5rem] flex-col items-center justify-center rounded-field border border-dashed border-base-300 px-3 text-center">
-                    <.icon name="hero-paper-clip" class="size-4 text-base-content/45" />
-                    <p class="mt-1 text-xs text-base-content/45">Needs file storage</p>
-                  </div>
-                </div>
+            <.panel_section id="invoice-section-notes" title="Notes" icon="hero-pencil-square">
+              <.field
+                field={f[:remarks]}
+                label="Remarks"
+                type="textarea"
+                layout="row"
+                rows="3"
+                placeholder="Enter remarks (if any)"
+              />
+              <.field
+                field={f[:terms]}
+                label="Terms & Conditions"
+                type="textarea"
+                layout="row"
+                rows="3"
+                placeholder="Enter terms and conditions (if any)"
+              />
+              <div class="grid grid-cols-[8.5rem_minmax(0,1fr)] items-start gap-x-2">
+                <span class="flex min-h-8 items-center text-sm text-base-content/55">
+                  Attachments
+                </span>
+                <p class="flex h-8 items-center gap-1.5 px-2 text-sm text-base-content/45">
+                  <.icon name="hero-paper-clip" class="size-4" /> Needs file storage
+                </p>
               </div>
-            </.card>
+            </.panel_section>
           </.form>
 
-          <div class="space-y-3 @4xl:sticky @4xl:top-3 @4xl:self-start">
+          <div class="space-y-3 @4xl:sticky @4xl:top-3">
             <.summary_card
               prefix="invoice"
               title="Invoice Summary"

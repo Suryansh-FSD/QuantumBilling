@@ -547,39 +547,6 @@ defmodule QuantumBillingWeb.ClientFormComponent do
     """
   end
 
-  attr :id, :string, required: true
-  attr :title, :string, required: true
-  attr :icon, :string, required: true
-  attr :open, :boolean, default: true
-  slot :inner_block, required: true
-
-  # Toggled in the browser: a JS-set attribute survives the re-render each
-  # save causes, where a <details> would spring back open. Rendered as "true",
-  # the value the toggle flips, so a closed section opens on the first click.
-  defp panel_section(assigns) do
-    ~H"""
-    <section
-      id={@id}
-      data-collapsed={!@open && "true"}
-      class="group border-t border-base-300 first:border-t-0"
-    >
-      <button
-        type="button"
-        id={"#{@id}-toggle"}
-        phx-click={JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")}
-        class="flex h-9 w-full cursor-pointer items-center gap-1.5 px-2 text-xs font-medium text-base-content/55 transition-colors hover:text-base-content"
-      >
-        <.icon
-          name="hero-chevron-down"
-          class="size-3 transition-transform group-data-collapsed:-rotate-90"
-        />
-        <.icon name={@icon} class="size-3.5" /> {@title}
-      </button>
-      <div class="space-y-1 pb-3 group-data-collapsed:hidden">{render_slot(@inner_block)}</div>
-    </section>
-    """
-  end
-
   defp blank?(value), do: value in [nil, ""]
   defp blank_to(value, default), do: if(blank?(value), do: default, else: value)
 

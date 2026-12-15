@@ -337,7 +337,7 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
           </p>
         </div>
 
-        <div class="grid grid-cols-1 gap-3 @4xl:grid-cols-3">
+        <div class="grid grid-cols-1 gap-3 @4xl:grid-cols-3 @4xl:items-start">
           <.form
             :let={f}
             for={@form}
@@ -346,58 +346,61 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
             phx-submit="save"
             phx-target={@myself}
             phx-hook=".SaveOnLeave"
-            class="space-y-3 @4xl:col-span-2"
+            class="@4xl:col-span-2"
           >
-            <.card padding="p-4">
-              <.step_heading step={1} title="Quotation Details" />
+            <.panel_section
+              id="quotation-section-details"
+              title="Details"
+              icon="hero-document-text"
+            >
+              <.number_row
+                id="quotation-number"
+                label="Quotation No."
+                value={
+                  @quotation.number ||
+                    Settings.next_quotation_number(@organization, f[:quotation_date].value)
+                }
+                hint={
+                  if @quotation.id,
+                    do: "Fixed once saved.",
+                    else: "Assigned on save. Change the series in Settings."
+                }
+              />
+              <.field
+                field={f[:quotation_date]}
+                label="Quotation Date"
+                type="date"
+                layout="row"
+                required
+              />
+              <.field
+                field={f[:valid_until]}
+                label="Valid Until"
+                type="date"
+                layout="row"
+                required
+                hint="After this date it shows as Expired until you extend it."
+              />
+              <.field
+                :if={!@vat?}
+                field={f[:place_of_supply]}
+                label="Place of Supply"
+                type="select"
+                layout="row"
+                required
+                prompt="Select state"
+                options={EWayBillForm.states()}
+              />
+              <.field
+                :if={@template_options != []}
+                field={f[:template_id]}
+                label="Design"
+                type="select"
+                layout="row"
+                options={@template_options}
+              />
 
-              <div class="grid grid-cols-1 gap-3 @md:grid-cols-2 @2xl:grid-cols-3">
-                <div>
-                  <span class="mb-1.5 block text-xs font-medium text-base-content/60">
-                    Quotation No.<span class="ml-0.5 text-error">*</span>
-                  </span>
-
-                  <div
-                    id="quotation-number"
-                    class="flex h-8 items-center rounded-field border border-base-300 bg-base-200 px-2.5 text-sm font-medium"
-                  >
-                    {@quotation.number ||
-                      Settings.next_quotation_number(@organization, f[:quotation_date].value)}
-                  </div>
-
-                  <p class="mt-1 text-2xs text-base-content/45">
-                    {if @quotation.id,
-                      do: "Fixed once saved.",
-                      else: "Assigned on save. Change the series in Settings."}
-                  </p>
-                </div>
-                <.field field={f[:quotation_date]} label="Quotation Date" type="date" required />
-                <.field
-                  field={f[:valid_until]}
-                  label="Valid Until"
-                  type="date"
-                  required
-                  hint="After this date it shows as Expired until you extend it."
-                />
-                <.field
-                  :if={!@vat?}
-                  field={f[:place_of_supply]}
-                  label="Place of Supply"
-                  type="select"
-                  required
-                  prompt="Select state"
-                  options={EWayBillForm.states()}
-                />
-                <.field
-                  :if={@template_options != []}
-                  field={f[:template_id]}
-                  label="Design"
-                  type="select"
-                  options={@template_options}
-                />
-              </div>
-
-              <div id="quotation-reverse-charge" class="mt-3">
+              <div id="quotation-reverse-charge" class="px-2 pt-2">
                 <.toggle
                   field={f[:reverse_charge]}
                   label="Reverse charge"
@@ -417,54 +420,56 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
                 definitions={@custom_definitions}
                 object="quotation"
                 current_scope={@current_scope}
-                class="mt-4 border-t border-base-300 pt-4"
+                class="mt-3 border-t border-base-300 px-2 pt-3"
               />
-            </.card>
+            </.panel_section>
 
-            <.client_section
-              form={f}
-              vat?={@vat?}
-              clients={@clients}
-              client_search={@client_search}
-              truncated?={@client_options_truncated?}
-              gstin_hint={@gstin_hint}
-              target={@myself}
-            />
+            <.panel_section id="quotation-section-client" title="Client" icon="hero-user">
+              <.client_section
+                form={f}
+                vat?={@vat?}
+                clients={@clients}
+                client_search={@client_search}
+                truncated?={@client_options_truncated?}
+                gstin_hint={@gstin_hint}
+                target={@myself}
+              />
+            </.panel_section>
 
-            <.items_section
-              form={f}
-              vat?={@vat?}
-              hsn={@hsn}
-              tax_rates={@tax_rates}
-              currency={@currency}
-              summary={@summary}
-              item_definitions={@item_definitions}
-              target={@myself}
-            />
+            <.panel_section id="quotation-section-items" title="Items" icon="hero-list-bullet">
+              <.items_section
+                form={f}
+                vat?={@vat?}
+                hsn={@hsn}
+                tax_rates={@tax_rates}
+                currency={@currency}
+                summary={@summary}
+                item_definitions={@item_definitions}
+                target={@myself}
+              />
+            </.panel_section>
 
-            <.card padding="p-4">
-              <.step_heading step={4} title="Additional Information" />
-
-              <div class="grid grid-cols-1 gap-3 @2xl:grid-cols-2">
-                <.field
-                  field={f[:remarks]}
-                  label="Remarks"
-                  type="textarea"
-                  rows="4"
-                  placeholder="Scope, delivery time, anything the client should know"
-                />
-                <.field
-                  field={f[:terms]}
-                  label="Terms & Conditions"
-                  type="textarea"
-                  rows="4"
-                  placeholder="Enter terms and conditions (if any)"
-                />
-              </div>
-            </.card>
+            <.panel_section id="quotation-section-notes" title="Notes" icon="hero-pencil-square">
+              <.field
+                field={f[:remarks]}
+                label="Remarks"
+                type="textarea"
+                layout="row"
+                rows="3"
+                placeholder="Scope, delivery time, anything the client should know"
+              />
+              <.field
+                field={f[:terms]}
+                label="Terms & Conditions"
+                type="textarea"
+                layout="row"
+                rows="3"
+                placeholder="Enter terms and conditions (if any)"
+              />
+            </.panel_section>
           </.form>
 
-          <div class="space-y-3 @4xl:sticky @4xl:top-3 @4xl:self-start">
+          <div class="space-y-3 @4xl:sticky @4xl:top-3">
             <.summary_card
               prefix="quotation"
               title="Quotation Summary"
