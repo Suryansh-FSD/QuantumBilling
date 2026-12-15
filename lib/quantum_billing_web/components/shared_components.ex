@@ -599,6 +599,174 @@ defmodule QuantumBillingWeb.SharedComponents do
     """
   end
 
+  @doc """
+  A table cell edited in place, as in Twenty: the value shows as text, and a
+  click opens a small form over the cell. Enter or leaving the form saves;
+  Escape cancels.
+
+  Clicking sends `"edit_cell"` with `id` and `field`. The open form (`form`
+  given) submits `"save_cell"` with `record_id`, `field` and the inputs under
+  the form's name (`record_id`, since an input named `id` would shadow the
+  form's own), and Escape sends `"cancel_cell"`. The LiveView decides what may
+  be edited: it re-reads the record and allowlists the field on every event.
+
+  The `editor` slot gets the form and draws the inputs, several for a
+  compound value such as an address. `other_errors` are messages for fields
+  the popover does not show.
+  """
+  attr :id, :string, required: true
+  attr :record_id, :any, required: true
+  attr :field, :string, required: true
+  attr :label, :string, required: true, doc: "for the button, e.g. \"Edit email\""
+  attr :editable, :boolean, default: true
+  attr :form, :any, default: nil, doc: "the open form, or nil while closed"
+  attr :other_errors, :list, default: []
+  attr :width, :string, default: "w-72"
+  attr :class, :any, default: nil
+  slot :inner_block, required: true, doc: "the value as shown"
+  slot :editor, doc: "the inputs, given the form"
+
+  def inline_cell(assigns) do
+    ~H"""
+    <div id={@id} class={["min-w-0", @class]}>
+      <button
+        :if={@editable}
+        type="button"
+        id={"#{@id}-open"}
+        phx-click="edit_cell"
+        phx-value-id={@record_id}
+        phx-value-field={@field}
+        aria-label={@label}
+        aria-expanded={to_string(@form != nil)}
+        class={[
+          "-mx-1.5 flex h-6 w-[calc(100%+0.75rem)] min-w-0 cursor-text items-center rounded-field",
+          "px-1.5 text-left transition-colors hover:bg-base-200",
+          @form && "bg-base-200 outline-1 outline-primary/60"
+        ]}
+      >
+        <span class="min-w-0 truncate">{render_slot(@inner_block)}</span>
+      </button>
+      <span :if={!@editable} class="block min-w-0 truncate">{render_slot(@inner_block)}</span>
+
+      <%!-- Fixed, placed over the cell by the hook: the table's card clips overflow. --%>
+      <.form
+        :if={@form}
+        for={@form}
+        id={"#{@id}-form"}
+        phx-submit="save_cell"
+        phx-hook=".InlineCell"
+        novalidate
+        class={[
+          "fixed z-40 space-y-2 whitespace-normal rounded-box border border-base-300 bg-base-100",
+          "p-2 font-normal text-base-content shadow-lg",
+          @width
+        ]}
+      >
+        <input type="hidden" name="record_id" value={@record_id} />
+        <input type="hidden" name="field" value={@field} />
+
+        {render_slot(@editor, @form)}
+
+        <p :for={message <- @other_errors} class="text-2xs text-error">{message}</p>
+
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <span class="text-2xs text-base-content/45">Enter to save · Esc to cancel</span>
+          <button
+            type="submit"
+            id={"#{@id}-save"}
+            class="inline-flex h-6 items-center rounded-field bg-primary px-2 text-xs font-medium text-primary-content hover:bg-primary/90"
+          >
+            Save
+          </button>
+        </div>
+      </.form>
+    </div>
+
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".InlineCell">
+      // Opens focused on the first input. Leaving the form (focus moving
+      // outside it) saves, as Enter does; Escape cancels.
+      export default {
+        mounted() {
+          this.place()
+          const first = this.el.querySelector("input:not([type=hidden]), select, textarea")
+          if (first) {
+            first.focus()
+            if (first.select) first.select()
+          }
+
+          this.el.addEventListener("keydown", e => {
+            if (e.key !== "Escape") return
+            e.preventDefault()
+            e.stopPropagation()
+            this.closing = true
+            this.pushEvent("cancel_cell", {})
+          })
+
+          this.el.addEventListener("focusout", e => {
+            if (this.closing || this.el.contains(e.relatedTarget)) return
+            this.closing = true
+            this.el.requestSubmit()
+          })
+
+          this.el.addEventListener("submit", () => { this.closing = true })
+
+          this.onMove = () => this.place()
+          window.addEventListener("resize", this.onMove)
+          window.addEventListener("scroll", this.onMove, true)
+        },
+
+        // Still open after a save: it was refused, so keep editing.
+        updated() {
+          this.closing = false
+          this.place()
+        },
+
+        destroyed() {
+          window.removeEventListener("resize", this.onMove)
+          window.removeEventListener("scroll", this.onMove, true)
+        },
+
+        // Over the cell, flipped up near the bottom and kept on screen.
+        place() {
+          const cell = this.el.parentElement.getBoundingClientRect()
+          const height = this.el.offsetHeight
+          const width = this.el.offsetWidth
+          const top =
+            cell.top + height > window.innerHeight - 8
+              ? Math.max(8, cell.bottom - height)
+              : cell.top
+          const left = Math.max(8, Math.min(cell.left - 6, window.innerWidth - width - 8))
+          this.el.style.top = `${top}px`
+          this.el.style.left = `${left}px`
+        }
+      }
+    </script>
+    """
+  end
+
+  @doc """
+  For an `inline_cell/1` whose save was refused: messages for the errors on
+  fields its popover does not show (`fields`, as strings), naming `record`
+  ("client") as the place to fix them.
+  """
+  def other_cell_errors(%Ecto.Changeset{} = changeset, fields, record) do
+    others =
+      changeset.errors
+      |> Enum.reject(fn {key, _error} -> to_string(key) in fields end)
+      |> Enum.map(fn {key, error} ->
+        "#{Phoenix.Naming.humanize(key)} #{QuantumBillingWeb.CoreComponents.translate_error(error)}."
+      end)
+      |> Enum.uniq()
+
+    shown? = Enum.any?(changeset.errors, fn {key, _error} -> to_string(key) in fields end)
+
+    cond do
+      others != [] -> others ++ ["Open the #{record} to fix this."]
+      shown? or changeset.valid? -> []
+      true -> ["Something else on this #{record} needs fixing. Open it to see what."]
+    end
+  end
+
   @page_button_class "inline-flex size-6 items-center justify-center rounded-field border " <>
                        "border-base-300 bg-base-100 text-sm text-base-content/60 " <>
                        "transition-colors hover:bg-base-200 hover:text-base-content " <>

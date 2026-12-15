@@ -6,6 +6,10 @@ defmodule QuantumBillingWeb.InvoicesLive do
   `/invoices/new` (`?quotation=ID` converts an accepted quotation) and
   `/invoices/:id/edit` open the editor, `InvoiceFormComponent`, in a side
   panel over the list. It starts at full width, for the lines.
+
+  A draft's due date and payment terms are also edited in place
+  (`inline_cell/1`). Totals, client and tax are edited only in the panel, and
+  an issued invoice's cells are read-only.
   """
   use QuantumBillingWeb, :live_view
 
@@ -54,7 +58,8 @@ defmodule QuantumBillingWeb.InvoicesLive do
      |> assign(:per_page, @per_page)
      |> assign(:loaded?, false)
      |> assign(:panel_invoice, nil)
-     |> assign(:from_quotation, nil)}
+     |> assign(:from_quotation, nil)
+     |> close_cell()}
   end
 
   # Applies a search or status from the URL before the first render. Opening
@@ -214,6 +219,41 @@ defmodule QuantumBillingWeb.InvoicesLive do
       _not_a_page -> {:noreply, socket}
     end
   end
+
+  # Inline cells, drafts only. Each event re-reads the invoice and allowlists
+  # the field, so a forged one can't touch an issued invoice or another field.
+  def handle_event("edit_cell", %{"id" => id, "field" => field}, socket) do
+    with fields when is_list(fields) <- cell_fields(field),
+         %Invoice{status: "Draft"} = invoice <- Invoices.get_invoice(id) do
+      {:noreply, open_cell(socket, invoice, field, Invoices.change_invoice(invoice), fields)}
+    else
+      _refused -> {:noreply, close_cell(socket)}
+    end
+  end
+
+  def handle_event("save_cell", %{"record_id" => id, "field" => field} = params, socket) do
+    with fields when is_list(fields) <- cell_fields(field),
+         %Invoice{status: "Draft"} = invoice <- Invoices.get_invoice(id) do
+      attrs = params |> Map.get("cell", %{}) |> cell_attrs(fields) |> follow_terms(invoice)
+
+      if unchanged?(invoice, attrs) do
+        {:noreply, close_cell(socket)}
+      else
+        # The design goes along, or the save would switch it to the default.
+        case Invoices.update_invoice(invoice, Map.put(attrs, "template_id", invoice.template_id)) do
+          {:ok, _invoice} ->
+            {:noreply, socket |> close_cell() |> load_page()}
+
+          {:error, changeset} ->
+            {:noreply, open_cell(socket, invoice, field, changeset, fields)}
+        end
+      end
+    else
+      _refused -> {:noreply, close_cell(socket)}
+    end
+  end
+
+  def handle_event("cancel_cell", _params, socket), do: {:noreply, close_cell(socket)}
 
   def handle_event("delete", %{"id" => id}, socket) do
     case Invoices.get_invoice(id) do
@@ -432,7 +472,30 @@ defmodule QuantumBillingWeb.InvoicesLive do
                     {format_date(row.invoice_date)}
                   </td>
 
-                  <td class="whitespace-nowrap text-base-content/60">{format_date(row.due_date)}</td>
+                  <td class="whitespace-nowrap text-base-content/60">
+                    <.inline_cell
+                      id={"invoice-#{row.id}-cell-due"}
+                      record_id={row.id}
+                      field="due"
+                      editable={row.status == "Draft"}
+                      label={"Edit the due date of #{row.number}"}
+                      form={open_form(@editing_cell, @cell_form, row.id, "due")}
+                      other_errors={@cell_errors}
+                      width="w-64"
+                    >
+                      {format_date(row.due_date)}
+                      <:editor :let={f}>
+                        <.field
+                          field={f[:payment_terms]}
+                          label="Payment terms"
+                          type="select"
+                          options={Invoice.payment_terms()}
+                          prompt="Choose terms"
+                        />
+                        <.field field={f[:due_date]} label="Due date" type="date" required />
+                      </:editor>
+                    </.inline_cell>
+                  </td>
 
                   <td class="whitespace-nowrap font-medium tabular-nums">
                     {money(row.amount, row.currency)}
@@ -543,6 +606,44 @@ defmodule QuantumBillingWeb.InvoicesLive do
     </Layouts.app>
     """
   end
+
+  # The inputs each cell may change. Anything else is refused.
+  defp cell_fields("due"), do: ~w(due_date payment_terms)
+  defp cell_fields(_field), do: nil
+
+  defp cell_attrs(params, fields) when is_map(params), do: Map.take(params, fields)
+  defp cell_attrs(_params, _fields), do: %{}
+
+  # Picking new terms moves the due date with them, unless it was changed too.
+  defp follow_terms(%{"payment_terms" => term, "due_date" => due} = attrs, invoice)
+       when is_binary(term) do
+    due_date =
+      (term != invoice.payment_terms and due == to_string(invoice.due_date)) &&
+        Invoice.due_date_for(invoice.invoice_date, term)
+
+    if due_date, do: Map.put(attrs, "due_date", Date.to_iso8601(due_date)), else: attrs
+  end
+
+  defp follow_terms(attrs, _invoice), do: attrs
+
+  defp unchanged?(invoice, attrs) do
+    Enum.all?(attrs, fn {key, value} ->
+      to_string(Map.get(invoice, String.to_existing_atom(key))) == to_string(value)
+    end)
+  end
+
+  defp open_cell(socket, invoice, field, changeset, fields) do
+    assign(socket,
+      editing_cell: {invoice.id, field},
+      cell_form: to_form(changeset, as: "cell"),
+      cell_errors: other_cell_errors(changeset, fields, "invoice")
+    )
+  end
+
+  defp close_cell(socket), do: assign(socket, editing_cell: nil, cell_form: nil, cell_errors: [])
+
+  defp open_form({id, field}, form, id, field), do: form
+  defp open_form(_editing, _form, _id, _field), do: nil
 
   defp editing?(%Invoice{id: id}, %{id: id}) when not is_nil(id), do: true
   defp editing?(_panel, _row), do: false

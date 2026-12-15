@@ -6,6 +6,9 @@ defmodule QuantumBillingWeb.QuotationsLive do
   `/quotations/new` and `/quotations/:id/edit` open the editor,
   `QuotationFormComponent`, in a side panel over the list. It starts at full
   width, for the lines.
+
+  A draft's valid-until date is also edited in place (`inline_cell/1`). The
+  rows are a stream, so opening or closing a cell re-streams the page.
   """
   use QuantumBillingWeb, :live_view
 
@@ -28,6 +31,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
      |> assign(:per_page, @per_page)
      |> assign(:loaded?, false)
      |> assign(:panel_quotation, nil)
+     |> close_cell()
      |> stream_configure(:quotations, dom_id: &"quotation-#{&1.id}")
      |> stream(:quotations, [])}
   end
@@ -154,6 +158,36 @@ defmodule QuantumBillingWeb.QuotationsLive do
     end
   end
 
+  # Inline cells, drafts only. Each event re-reads the quotation and allowlists
+  # the field, so a forged one can't touch a sent quotation or another field.
+  def handle_event("edit_cell", %{"id" => id, "field" => field}, socket) do
+    with fields when is_list(fields) <- cell_fields(field),
+         %Quotation{status: "Draft"} = quotation <- Quotations.get_quotation(id) do
+      changeset = Quotations.change_quotation(quotation)
+      {:noreply, socket |> open_cell(quotation, field, changeset, fields) |> load_page()}
+    else
+      _refused -> {:noreply, socket |> close_cell() |> load_page()}
+    end
+  end
+
+  def handle_event("save_cell", %{"record_id" => id, "field" => field} = params, socket) do
+    with fields when is_list(fields) <- cell_fields(field),
+         %Quotation{status: "Draft"} = quotation <- Quotations.get_quotation(id) do
+      attrs = params |> Map.get("cell", %{}) |> cell_attrs(fields)
+
+      if unchanged?(quotation, attrs) do
+        {:noreply, socket |> close_cell() |> load_page()}
+      else
+        save_cell(socket, quotation, field, attrs, fields)
+      end
+    else
+      _refused -> {:noreply, socket |> close_cell() |> load_page()}
+    end
+  end
+
+  def handle_event("cancel_cell", _params, socket),
+    do: {:noreply, socket |> close_cell() |> load_page()}
+
   def handle_info({QuotationFormComponent, {:created, quotation}}, socket) do
     socket =
       socket
@@ -185,6 +219,52 @@ defmodule QuantumBillingWeb.QuotationsLive do
     send_update(QuotationFormComponent, id: "quotation-panel-form", clear_hsn_notice: index)
     {:noreply, socket}
   end
+
+  # The design goes along, or the save would switch it to the default.
+  defp save_cell(socket, quotation, field, attrs, fields) do
+    attrs = Map.put(attrs, "template_id", quotation.template_id)
+
+    case Quotations.update_quotation(socket.assigns.current_scope, quotation, attrs) do
+      {:ok, _quotation} ->
+        {:noreply, socket |> close_cell() |> load_page()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, socket |> open_cell(quotation, field, changeset, fields) |> load_page()}
+
+      {:error, _reason} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "That quotation changed or can no longer be edited.")
+         |> close_cell()
+         |> load_page()}
+    end
+  end
+
+  # The inputs each cell may change. Anything else is refused.
+  defp cell_fields("valid_until"), do: ~w(valid_until)
+  defp cell_fields(_field), do: nil
+
+  defp cell_attrs(params, fields) when is_map(params), do: Map.take(params, fields)
+  defp cell_attrs(_params, _fields), do: %{}
+
+  defp unchanged?(quotation, attrs) do
+    Enum.all?(attrs, fn {key, value} ->
+      to_string(Map.get(quotation, String.to_existing_atom(key))) == to_string(value)
+    end)
+  end
+
+  defp open_cell(socket, quotation, field, changeset, fields) do
+    assign(socket,
+      editing_cell: {quotation.id, field},
+      cell_form: to_form(changeset, as: "cell"),
+      cell_errors: other_cell_errors(changeset, fields, "quotation")
+    )
+  end
+
+  defp close_cell(socket), do: assign(socket, editing_cell: nil, cell_form: nil, cell_errors: [])
+
+  defp open_form({id, field}, form, id, field), do: form
+  defp open_form(_editing, _form, _id, _field), do: nil
 
   defp load_page(socket) do
     today = Quotations.today()
@@ -338,7 +418,21 @@ defmodule QuantumBillingWeb.QuotationsLive do
                   {format_date(quotation.quotation_date)}
                 </td>
                 <td class="whitespace-nowrap text-base-content/60">
-                  {format_date(quotation.valid_until)}
+                  <.inline_cell
+                    id={"quotation-#{quotation.id}-cell-valid_until"}
+                    record_id={quotation.id}
+                    field="valid_until"
+                    editable={quotation.status == "Draft"}
+                    label={"Edit how long #{quotation.number} is valid"}
+                    form={open_form(@editing_cell, @cell_form, quotation.id, "valid_until")}
+                    other_errors={@cell_errors}
+                    width="w-60"
+                  >
+                    {format_date(quotation.valid_until)}
+                    <:editor :let={f}>
+                      <.field field={f[:valid_until]} label="Valid until" type="date" required />
+                    </:editor>
+                  </.inline_cell>
                 </td>
                 <td class="whitespace-nowrap font-medium tabular-nums">
                   {money(quotation.grand_total, quotation.currency)}

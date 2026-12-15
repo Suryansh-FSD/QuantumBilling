@@ -6,6 +6,9 @@ defmodule QuantumBillingWeb.ClientsLive do
   `/clients/new` and `/clients/:id/edit` open `ClientFormComponent` in a side
   panel over the list. A new client shows as an "Untitled" draft row until
   the panel has saved it.
+
+  Every column but Outstanding and Status is also edited in place
+  (`inline_cell/1`); the address opens a small form with all its lines.
   """
   use QuantumBillingWeb, :live_view
 
@@ -17,6 +20,10 @@ defmodule QuantumBillingWeb.ClientsLive do
   alias QuantumBilling.Clients
   alias QuantumBilling.Clients.Client
   alias QuantumBilling.CustomFields
+  alias QuantumBilling.EWayBills.EWayBillForm
+  alias QuantumBilling.Settings
+  alias QuantumBilling.Settings.Organization
+  alias QuantumBilling.Tax
   alias QuantumBillingWeb.ClientFormComponent
 
   @per_page 10
@@ -44,6 +51,8 @@ defmodule QuantumBillingWeb.ClientsLive do
      |> assign(:per_page, @per_page)
      |> assign(:panel_client, nil)
      |> assign(:draft_name, nil)
+     |> assign(:vat?, Tax.vat?(Organization.tax_regime(Settings.get_organization())))
+     |> close_cell()
      |> load_page()}
   end
 
@@ -162,6 +171,48 @@ defmodule QuantumBillingWeb.ClientsLive do
     end
   end
 
+  # Inline cells. Each event re-reads the client and allowlists the field, so
+  # a forged one can change only what the table offers.
+  def handle_event("edit_cell", %{"id" => id, "field" => field}, socket) do
+    with fields when is_list(fields) <- cell_fields(field, socket.assigns.vat?),
+         %Client{} = client <- Clients.get_client(id) do
+      {:noreply, open_cell(socket, client, field, Clients.change_client(client), fields)}
+    else
+      _refused -> {:noreply, close_cell(socket)}
+    end
+  end
+
+  def handle_event("save_cell", %{"record_id" => id, "field" => field} = params, socket) do
+    with fields when is_list(fields) <- cell_fields(field, socket.assigns.vat?),
+         %Client{} = client <- Clients.get_client(id) do
+      attrs = params |> Map.get("cell", %{}) |> cell_attrs(fields)
+
+      if Clients.change_client(client, attrs).changes == %{} do
+        {:noreply, close_cell(socket)}
+      else
+        case Clients.update_client(client, attrs) do
+          {:ok, _client} ->
+            {:noreply, socket |> close_cell() |> load_page()}
+
+          {:error, changeset} ->
+            {:noreply, open_cell(socket, client, field, changeset, fields)}
+        end
+      end
+    else
+      nil ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "That client no longer exists.")
+         |> close_cell()
+         |> load_page()}
+
+      _refused ->
+        {:noreply, close_cell(socket)}
+    end
+  end
+
+  def handle_event("cancel_cell", _params, socket), do: {:noreply, close_cell(socket)}
+
   def handle_event("delete", %{"id" => id}, socket) do
     case Clients.get_client(id) do
       nil ->
@@ -223,6 +274,33 @@ defmodule QuantumBillingWeb.ClientsLive do
   end
 
   def handle_info({:clients_imported, _count}, socket), do: {:noreply, load_page(socket)}
+
+  # The inputs each cell may change. Anything else is refused.
+  defp cell_fields("name", _vat?), do: ~w(name)
+  defp cell_fields("tax", false), do: ~w(gstin pan)
+  defp cell_fields("tax", true), do: ~w(tax_number)
+  defp cell_fields("email", _vat?), do: ~w(email)
+  defp cell_fields("phone", _vat?), do: ~w(phone)
+
+  defp cell_fields("address", vat?) do
+    ~w(billing_line1 billing_line2 billing_city billing_state billing_pin) ++
+      if(vat?, do: ~w(country), else: [])
+  end
+
+  defp cell_fields(_field, _vat?), do: nil
+
+  defp cell_attrs(params, fields) when is_map(params), do: Map.take(params, fields)
+  defp cell_attrs(_params, _fields), do: %{}
+
+  defp open_cell(socket, client, field, changeset, fields) do
+    assign(socket,
+      editing_cell: {client.id, field},
+      cell_form: to_form(changeset, as: "cell"),
+      cell_errors: other_cell_errors(changeset, fields, "client")
+    )
+  end
+
+  defp close_cell(socket), do: assign(socket, editing_cell: nil, cell_form: nil, cell_errors: [])
 
   defp load_page(socket) do
     result =
@@ -350,8 +428,11 @@ defmodule QuantumBillingWeb.ClientsLive do
           </:action>
         </.empty_state>
         <div :if={not @empty? or @live_action == :new}>
-          <div class={@column_definitions != [] && "overflow-x-auto"}>
-            <table class={["table table-fixed", @column_definitions != [] && "min-w-[64rem]"]}>
+          <div class="overflow-x-auto">
+            <table class={[
+              "table table-fixed",
+              if(@column_definitions != [], do: "min-w-[76rem]", else: "min-w-[64rem]")
+            ]}>
               <thead>
                 <tr class={table_head_class()}>
                   <th class="w-12 text-center">#</th>
@@ -365,6 +446,8 @@ defmodule QuantumBillingWeb.ClientsLive do
                   <th class="w-56"><.col_head label="Email" icon="hero-envelope" /></th>
 
                   <th class="w-36"><.col_head label="Phone" icon="hero-phone" /></th>
+
+                  <th class="w-48"><.col_head label="Address" icon="hero-map-pin" /></th>
 
                   <th class="w-36">
                     <.sortable_th label="Outstanding" field={:outstanding} icon="hero-banknotes" />
@@ -405,6 +488,7 @@ defmodule QuantumBillingWeb.ClientsLive do
                   <td></td>
                   <td></td>
                   <td></td>
+                  <td></td>
                   <td :for={_definition <- @column_definitions}></td>
                   <td></td>
                   <td></td>
@@ -421,20 +505,121 @@ defmodule QuantumBillingWeb.ClientsLive do
                   <td>
                     <div class="flex min-w-0 items-center gap-2">
                       <.client_avatar name={row.name} />
-                      <span class="truncate font-medium" title={row.name}>{row.name}</span>
+                      <.inline_cell
+                        id={"client-#{row.id}-cell-name"}
+                        class="flex-1"
+                        record_id={row.id}
+                        field="name"
+                        label={"Edit the name of #{row.name}"}
+                        form={open_form(@editing_cell, @cell_form, row.id, "name")}
+                        other_errors={@cell_errors}
+                      >
+                        <span class="font-medium" title={row.name}>{row.name}</span>
+                        <:editor :let={f}>
+                          <.field field={f[:name]} label="Client name" required />
+                        </:editor>
+                      </.inline_cell>
                     </div>
                   </td>
 
-                  <td class="truncate whitespace-nowrap text-base-content/60 tabular-nums">
-                    {row.gstin || Map.get(row, :tax_number)}
+                  <td class="whitespace-nowrap text-base-content/60 tabular-nums">
+                    <.inline_cell
+                      id={"client-#{row.id}-cell-tax"}
+                      record_id={row.id}
+                      field="tax"
+                      label={"Edit the #{if @vat?, do: "tax number", else: "GSTIN"} of #{row.name}"}
+                      form={open_form(@editing_cell, @cell_form, row.id, "tax")}
+                      other_errors={@cell_errors}
+                    >
+                      {if @vat?, do: row.tax_number, else: row.gstin}
+                      <:editor :let={f}>
+                        <%= if @vat? do %>
+                          <.field field={f[:tax_number]} label="Tax number" />
+                        <% else %>
+                          <.field field={f[:gstin]} label="GSTIN" />
+                          <.field field={f[:pan]} label="PAN" />
+                        <% end %>
+                      </:editor>
+                    </.inline_cell>
                   </td>
 
-                  <td class="truncate whitespace-nowrap text-base-content/60" title={row.email}>
-                    {row.email}
+                  <td class="whitespace-nowrap text-base-content/60">
+                    <.inline_cell
+                      id={"client-#{row.id}-cell-email"}
+                      record_id={row.id}
+                      field="email"
+                      label={"Edit the email of #{row.name}"}
+                      form={open_form(@editing_cell, @cell_form, row.id, "email")}
+                      other_errors={@cell_errors}
+                    >
+                      <span title={row.email}>{row.email}</span>
+                      <:editor :let={f}>
+                        <.field field={f[:email]} label="Email" type="email" />
+                      </:editor>
+                    </.inline_cell>
                   </td>
 
-                  <td class="truncate whitespace-nowrap text-base-content/60 tabular-nums">
-                    {row.phone}
+                  <td class="whitespace-nowrap text-base-content/60 tabular-nums">
+                    <.inline_cell
+                      id={"client-#{row.id}-cell-phone"}
+                      record_id={row.id}
+                      field="phone"
+                      label={"Edit the phone of #{row.name}"}
+                      form={open_form(@editing_cell, @cell_form, row.id, "phone")}
+                      other_errors={@cell_errors}
+                    >
+                      {row.phone}
+                      <:editor :let={f}>
+                        <.field field={f[:phone]} label="Phone" type="tel" required />
+                      </:editor>
+                    </.inline_cell>
+                  </td>
+
+                  <td class="whitespace-nowrap text-base-content/60">
+                    <.inline_cell
+                      id={"client-#{row.id}-cell-address"}
+                      record_id={row.id}
+                      field="address"
+                      label={"Edit the address of #{row.name}"}
+                      form={open_form(@editing_cell, @cell_form, row.id, "address")}
+                      other_errors={@cell_errors}
+                      width="w-80"
+                    >
+                      <span title={address_line(row)}>{address_summary(row)}</span>
+                      <:editor :let={f}>
+                        <.field field={f[:billing_line1]} label="Address 1" required />
+                        <.field field={f[:billing_line2]} label="Address 2" />
+                        <div class="grid grid-cols-2 gap-2">
+                          <.field field={f[:billing_city]} label="City" required />
+                          <.field
+                            field={f[:billing_pin]}
+                            label={if @vat?, do: "Postal code", else: "PIN code"}
+                            required={not @vat?}
+                          />
+                        </div>
+                        <%= if @vat? do %>
+                          <div class="grid grid-cols-2 gap-2">
+                            <.field field={f[:billing_state]} label="State / region" />
+                            <.field
+                              field={f[:country]}
+                              label="Country"
+                              type="select"
+                              options={ClientFormComponent.country_options()}
+                              required
+                            />
+                          </div>
+                        <% else %>
+                          <.field
+                            field={f[:billing_state]}
+                            label="State"
+                            type="select"
+                            prompt="Select state"
+                            options={EWayBillForm.states()}
+                            required
+                          />
+                        <% end %>
+                      </:editor>
+                    </.inline_cell>
                   </td>
 
                   <td class="whitespace-nowrap font-medium tabular-nums">
@@ -579,6 +764,30 @@ defmodule QuantumBillingWeb.ClientsLive do
 
   defp editing?(%Client{id: id}, %{id: id}) when not is_nil(id), do: true
   defp editing?(_panel_client, _row), do: false
+
+  defp open_form({id, field}, form, id, field), do: form
+  defp open_form(_editing, _form, _id, _field), do: nil
+
+  # "Pune, Maharashtra": the state without its GST code.
+  defp address_summary(client) do
+    state = client.billing_state && String.replace(client.billing_state, ~r/\s*\(\d+\)$/, "")
+
+    [client.billing_city, state]
+    |> Enum.reject(&blank?/1)
+    |> Enum.join(", ")
+  end
+
+  defp address_line(client) do
+    [
+      client.billing_line1,
+      client.billing_line2,
+      client.billing_city,
+      client.billing_state,
+      client.billing_pin
+    ]
+    |> Enum.reject(&blank?/1)
+    |> Enum.join(", ")
+  end
 
   defp blank?(value), do: value in [nil, ""]
   defp blank_to(value, default), do: if(blank?(value), do: default, else: value)

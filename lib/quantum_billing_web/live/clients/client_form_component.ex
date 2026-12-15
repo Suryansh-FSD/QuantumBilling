@@ -163,8 +163,8 @@ defmodule QuantumBillingWeb.ClientFormComponent do
     |> assign(:same_address?, Ecto.Changeset.get_field(changeset, :shipping_same_as_billing))
   end
 
-  # The VAT countries first, then the other common ones.
-  defp country_options do
+  @doc "Country choices for a VAT client: the VAT countries first, then the other common ones."
+  def country_options do
     vat = Enum.map(Tax.countries(), fn {code, name} -> {name, code} end)
     vat ++ [{"India", "IN"}, {"United States", "US"}, {"Other", "ZZ"}]
   end
