@@ -12,6 +12,14 @@
     >{assigns[:page_title]}</.live_title>
     <%!-- Under images/: production serves digested names (logo-<hash>.svg), which Plug.Static's `only:` matches by directory, not by exact file name. --%>
     <link rel="icon" type="image/svg+xml" href={~p"/images/logo.svg"} />
+    <%!-- Fetched with the stylesheet, not after it, so text doesn't re-flow when Inter arrives. --%>
+    <link
+      rel="preload"
+      href={~p"/fonts/inter-latin.woff2"}
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
     <link phx-track-static rel="stylesheet" href={~p"/assets/css/app.css"} />
     <script defer phx-track-static type="text/javascript" src={~p"/assets/js/app.js"}>
     </script>

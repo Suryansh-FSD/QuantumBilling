@@ -254,7 +254,8 @@ defmodule QuantumBillingWeb.Layouts do
           <nav
             id={if(@sidebar == :settings, do: "settings-nav", else: "main-nav")}
             aria-label={if(@sidebar == :settings, do: "Settings", else: "Main")}
-            class="flex-1 overflow-y-auto px-2 pt-3 [scrollbar-width:thin]"
+            phx-hook=".KeepNavScroll"
+            class="flex-1 overflow-y-auto px-2 pt-3 [scrollbar-gutter:stable] [scrollbar-width:thin] lg:sidebar-collapsed:[scrollbar-gutter:auto]"
           >
             <%= cond do %>
               <% @layout_draft -> %>
@@ -277,6 +278,17 @@ defmodule QuantumBillingWeb.Layouts do
                 </ul>
             <% end %>
           </nav>
+          <%!-- Each page draws its own sidebar, so without this the list would jump back to the top. --%>
+          <script :type={Phoenix.LiveView.ColocatedHook} name=".KeepNavScroll">
+            export default {
+              mounted() {
+                this.key = `qb:nav-scroll:${this.el.id}`
+                this.el.scrollTop = Number(sessionStorage.getItem(this.key)) || 0
+                this.onScroll = () => sessionStorage.setItem(this.key, String(this.el.scrollTop))
+                this.el.addEventListener("scroll", this.onScroll, { passive: true })
+              }
+            }
+          </script>
 
           <div class="p-2">
             <div class="dropdown dropdown-top w-full">
