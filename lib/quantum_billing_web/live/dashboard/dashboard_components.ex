@@ -384,56 +384,194 @@ defmodule QuantumBillingWeb.DashboardComponents do
   @doc """
   Renders an SVG donut chart with a centred total and a legend, from
   `%{label:, value:, tone:}` maps. `tone` is `:strong`, `:medium`, `:positive`,
-  `:soft`, `:muted` or `:faint`; `palette` is `:mono` (default) or `:color`.
+  `:soft`, `:muted`, `:neutral` or `:faint`; `palette` is `:mono` (default) or `:color`.
+
+  A segment may also carry `amount` (minor units, shown when `currency` is set)
+  and `href`, which turns its legend row into a link. Hovering or focusing a
+  segment or its legend row dims the others and shows that segment in the centre.
   """
+  attr :id, :string, default: "donut"
   attr :segments, :list, required: true
   attr :total, :integer, required: true
   attr :total_label, :string, default: "Total"
   attr :palette, :atom, default: :mono, values: [:mono, :color]
   attr :show_percent, :boolean, default: false
+  attr :currency, :string, default: nil, doc: "shows each segment's `amount` in this currency"
 
   def donut_chart(assigns) do
-    assigns = assign(assigns, :segments, donut_geometry(assigns.segments))
+    segments = donut_geometry(assigns.segments)
+    amounts? = assigns.currency != nil and Enum.all?(segments, &is_integer(Map.get(&1, :amount)))
+
+    assigns =
+      assigns
+      |> assign(:segments, segments)
+      |> assign(:amounts?, amounts?)
+      |> assign(:amount_total, if(amounts?, do: Enum.sum_by(segments, & &1.amount)))
 
     ~H"""
-    <div class="flex items-center gap-4">
-      <div class="relative size-40 shrink-0">
-        <svg viewBox="0 0 42 42" class="size-40 -rotate-90">
-          <circle
-            :for={seg <- @segments}
-            cx="21"
-            cy="21"
-            r="15.9155"
-            fill="none"
-            stroke-width="5"
-            class={stroke_class(@palette, seg.tone)}
-            stroke-dasharray={seg.dasharray}
-            stroke-dashoffset={seg.dashoffset}
-          />
-        </svg>
+    <div id={@id} phx-hook=".DonutHover" class="@container">
+      <div class="flex flex-col items-center gap-4 @md:flex-row">
+        <div class="relative size-40 shrink-0">
+          <svg
+            viewBox="0 0 42 42"
+            class="size-40 -rotate-90 overflow-visible"
+            role="img"
+            aria-label={"#{format_number(@total)} #{@total_label}, by status"}
+          >
+            <circle
+              :for={seg <- @segments}
+              data-key={seg.key}
+              cx="21"
+              cy="21"
+              r="15.9155"
+              fill="none"
+              stroke-width="6"
+              class={[
+                stroke_class(@palette, seg.tone),
+                "[stroke-dasharray:var(--dash)] starting:[stroke-dasharray:0_100]",
+                "transition-[stroke-dasharray,opacity] duration-700 ease-out motion-reduce:transition-none",
+                "data-dim:opacity-25"
+              ]}
+              style={"--dash: #{seg.dasharray}"}
+              stroke-dashoffset={seg.dashoffset}
+            >
+              <title>{seg.label}: {format_number(seg.value)}, {seg.percent}%</title>
+            </circle>
+          </svg>
 
-        <div class="absolute inset-0 flex flex-col items-center justify-center">
-          <span class="text-2xl font-semibold tracking-tight">{format_number(@total)}</span>
-          <span class="text-xs text-base-content/60">{@total_label}</span>
+          <div class="pointer-events-none absolute inset-0 flex items-center justify-center text-center">
+            <div data-centre="" class="flex flex-col items-center">
+              <span class="text-2xl font-semibold leading-tight tracking-tight tabular-nums">
+                {format_number(@total)}
+              </span>
+              <span class="text-xs text-base-content/60">{@total_label}</span>
+              <span
+                :if={@amounts?}
+                class="mt-0.5 text-xs font-medium text-base-content/70 tabular-nums"
+              >
+                {QuantumBillingWeb.Format.money(@amount_total, @currency)}
+              </span>
+            </div>
+
+            <div
+              :for={seg <- @segments}
+              data-centre={seg.key}
+              hidden
+              class="flex max-w-24 flex-col items-center"
+            >
+              <span class="text-xl font-semibold leading-tight tracking-tight tabular-nums">
+                {format_number(seg.value)}
+              </span>
+              <span class="w-full truncate text-xs leading-tight text-base-content/60">
+                {seg.label}
+              </span>
+              <span class="mt-0.5 text-xs font-medium leading-tight text-base-content/70 tabular-nums">
+                {seg.percent}%
+              </span>
+              <span :if={@amounts?} class="text-xs leading-tight text-base-content/55 tabular-nums">
+                {QuantumBillingWeb.Format.money(seg.amount, @currency)}
+              </span>
+            </div>
+          </div>
         </div>
+
+        <ul class="w-full min-w-0 flex-1 space-y-0.5">
+          <li :for={seg <- @segments}>
+            <.link
+              :if={seg[:href]}
+              navigate={seg.href}
+              data-key={seg.key}
+              class={[
+                legend_row_class(),
+                "hover:bg-base-200 focus-visible:bg-base-200 focus-visible:outline-none"
+              ]}
+            >
+              <.donut_legend_body
+                seg={seg}
+                palette={@palette}
+                show_percent={@show_percent}
+                amounts?={@amounts?}
+                currency={@currency}
+              />
+            </.link>
+            <div :if={!seg[:href]} data-key={seg.key} class={legend_row_class()}>
+              <.donut_legend_body
+                seg={seg}
+                palette={@palette}
+                show_percent={@show_percent}
+                amounts?={@amounts?}
+                currency={@currency}
+              />
+            </div>
+          </li>
+        </ul>
       </div>
-
-      <ul class="flex-1 space-y-3">
-        <li :for={seg <- @segments} class="flex items-center justify-between gap-3 text-sm">
-          <span class="flex items-center gap-2 text-base-content/60">
-            <span class={["size-2.5 shrink-0 rounded-full", dot_class(@palette, seg.tone)]} /> {seg.label}
-          </span>
-
-          <span class="whitespace-nowrap font-medium">
-            {format_number(seg.value)}
-            <span :if={@show_percent} class="font-normal text-base-content/45">
-              ({seg.percent}%)
-            </span>
-          </span>
-        </li>
-      </ul>
     </div>
+
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".DonutHover">
+      // Hovering or focusing a segment or its legend row dims the rest and puts
+      // that segment in the centre of the ring.
+      export default {
+        mounted() {
+          this.active = null
+          this.enter = (event) => {
+            const target = event.target.closest && event.target.closest("[data-key]")
+            if (target && this.el.contains(target)) this.show(target.dataset.key)
+          }
+          this.leave = (event) => {
+            const to = event.relatedTarget
+            const next = to && to.closest && to.closest("[data-key]")
+            if (!next || !this.el.contains(next)) this.show(null)
+          }
+          this.el.addEventListener("mouseover", this.enter)
+          this.el.addEventListener("focusin", this.enter)
+          this.el.addEventListener("mouseout", this.leave)
+          this.el.addEventListener("focusout", this.leave)
+        },
+        updated() {
+          this.show(this.active)
+        },
+        show(key) {
+          this.active = key
+          this.el.querySelectorAll("[data-key]").forEach((node) => {
+            node.toggleAttribute("data-dim", key !== null && node.dataset.key !== key)
+          })
+          this.el.querySelectorAll("[data-centre]").forEach((node) => {
+            node.hidden = node.dataset.centre !== (key ?? "")
+          })
+        }
+      }
+    </script>
     """
+  end
+
+  attr :seg, :map, required: true
+  attr :palette, :atom, required: true
+  attr :show_percent, :boolean, required: true
+  attr :amounts?, :boolean, required: true
+  attr :currency, :string, default: nil
+
+  defp donut_legend_body(assigns) do
+    ~H"""
+    <span class={["size-2.5 shrink-0 rounded-full", dot_class(@palette, @seg.tone)]} />
+    <span class="truncate text-base-content/70">{@seg.label}</span>
+    <span class="whitespace-nowrap text-right font-medium tabular-nums">
+      {format_number(@seg.value)}
+      <span :if={@show_percent} class="font-normal text-base-content/45">
+        ({@seg.percent}%)
+      </span>
+    </span>
+    <span
+      :if={@amounts?}
+      class="col-span-2 col-start-2 -mt-0.5 truncate text-xs text-base-content/45 tabular-nums"
+    >
+      {QuantumBillingWeb.Format.money(@seg.amount, @currency)}
+    </span>
+    """
+  end
+
+  defp legend_row_class do
+    "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-field px-2 py-1.5 text-sm transition-[background-color,opacity] duration-150 data-dim:opacity-45"
   end
 
   # Literal class strings so Tailwind emits them.
@@ -442,12 +580,14 @@ defmodule QuantumBillingWeb.DashboardComponents do
   defp stroke_class(:mono, :positive), do: "stroke-base-content/45"
   defp stroke_class(:mono, :soft), do: "stroke-base-content/35"
   defp stroke_class(:mono, :muted), do: "stroke-base-content/25"
+  defp stroke_class(:mono, :neutral), do: "stroke-base-content/50"
   defp stroke_class(:mono, :faint), do: "stroke-base-content/15"
   defp stroke_class(:color, :strong), do: "stroke-blue-500"
   defp stroke_class(:color, :medium), do: "stroke-amber-500"
   defp stroke_class(:color, :positive), do: "stroke-emerald-500"
   defp stroke_class(:color, :soft), do: "stroke-rose-500"
   defp stroke_class(:color, :muted), do: "stroke-violet-500"
+  defp stroke_class(:color, :neutral), do: "stroke-slate-400"
   defp stroke_class(:color, :faint), do: "stroke-base-content/20"
 
   defp dot_class(:mono, :strong), do: "bg-base-content"
@@ -455,25 +595,36 @@ defmodule QuantumBillingWeb.DashboardComponents do
   defp dot_class(:mono, :positive), do: "bg-base-content/45"
   defp dot_class(:mono, :soft), do: "bg-base-content/35"
   defp dot_class(:mono, :muted), do: "bg-base-content/25"
+  defp dot_class(:mono, :neutral), do: "bg-base-content/50"
   defp dot_class(:mono, :faint), do: "bg-base-content/15"
   defp dot_class(:color, :strong), do: "bg-blue-500"
   defp dot_class(:color, :medium), do: "bg-amber-500"
   defp dot_class(:color, :positive), do: "bg-emerald-500"
   defp dot_class(:color, :soft), do: "bg-rose-500"
   defp dot_class(:color, :muted), do: "bg-violet-500"
+  defp dot_class(:color, :neutral), do: "bg-slate-400"
   defp dot_class(:color, :faint), do: "bg-base-content/20"
 
+  # Percent of the ring per segment; the circle's circumference is 100. Two or
+  # more segments get a small surface gap between them, centred on the seam.
+  @donut_gap 0.8
+
   defp donut_geometry(segments) do
-    total = Enum.reduce(segments, 0, fn seg, acc -> acc + seg.value end)
+    total = Enum.sum_by(segments, & &1.value)
+    gap = if length(segments) > 1, do: @donut_gap, else: 0
 
     {rows, _acc} =
-      Enum.map_reduce(segments, 0, fn seg, acc ->
+      segments
+      |> Enum.with_index()
+      |> Enum.map_reduce(0, fn {seg, index}, acc ->
         pct = seg.value / total * 100
+        dash = max(pct - gap, 0.4) |> Float.round(3)
 
         row =
           Map.merge(seg, %{
-            dasharray: "#{pct} #{100 - pct}",
-            dashoffset: -acc,
+            key: "s#{index}",
+            dasharray: "#{dash} #{Float.round(100 - dash, 3)}",
+            dashoffset: Float.round(-(acc + gap / 2), 3),
             percent: :erlang.float_to_binary(pct, decimals: 1)
           })
 

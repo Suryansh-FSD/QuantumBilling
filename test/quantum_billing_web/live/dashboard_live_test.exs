@@ -54,6 +54,27 @@ defmodule QuantumBillingWeb.DashboardLiveTest do
     assert view |> element("#dashboard-top-clients") |> render() =~ "No clients billed yet"
   end
 
+  test "the status donut counts every invoice, Pending and Failed included", %{conn: conn} do
+    insert_invoice(%{status: "Draft"})
+    insert_invoice(%{status: "Pending E-Invoice"})
+    insert_invoice(%{status: "E-Invoice Failed", grand_total: 500_000})
+
+    {:ok, view, _html} = live(conn, ~p"/dashboard")
+
+    donut = "#dashboard-status-donut"
+    ring = view |> element("#{donut} svg") |> render()
+    assert ring =~ "Pending E-Invoice: 1"
+    assert ring =~ "E-Invoice Failed: 1"
+
+    # Three segments, and the centre says three: the ring and the number agree.
+    assert view |> element("#{donut} [data-centre=''] span", "3") |> has_element?()
+
+    # Each legend row filters the invoice list to its status.
+    assert has_element?(view, ~s(#{donut} a[href="/invoices?status=Pending+E-Invoice"]))
+    assert has_element?(view, ~s(#{donut} a[href="/invoices?status=E-Invoice+Failed"]))
+    assert has_element?(view, ~s(#{donut} a[href="/invoices?status=Draft"]), "Draft")
+  end
+
   test "summarises this year's tax and ranks its clients", %{conn: conn} do
     insert_invoice(%{client_name: "Acme Corp"})
     insert_invoice(%{client_name: "Beta Ltd", taxable_value: 5_000_000})

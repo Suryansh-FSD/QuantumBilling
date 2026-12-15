@@ -33,7 +33,8 @@ defmodule QuantumBillingWeb.DashboardLive do
     today = Compliance.local_date()
     totals = Invoices.totals()
     month = Invoices.month_totals(today)
-    status_counts = Invoices.status_counts()
+    status_totals = Invoices.status_totals()
+    donut_segments = donut_segments(status_totals)
     chart_months = billed_months(Invoices.monthly_tax_split(6, today))
     obligations = Compliance.obligations(today)
     organization = Settings.get_organization()
@@ -52,8 +53,9 @@ defmodule QuantumBillingWeb.DashboardLive do
     |> assign(:chart_labels, Enum.map(chart_months, & &1.label))
     |> assign(:chart_max, chart_max(chart_months))
     |> assign(:chart_axis, chart_axis(chart_max(chart_months), currency))
-    |> assign(:donut_segments, donut_segments(status_counts))
-    |> assign(:donut_total, totals.count)
+    |> assign(:donut_segments, donut_segments)
+    # The ring's own sum, so the centre and the legend always agree.
+    |> assign(:donut_total, Enum.sum_by(donut_segments, & &1.value))
     |> assign(:tax_rows, tax_rows)
     # Only the totals row means nothing was billed.
     |> assign(:has_tax_rows, Enum.any?(tax_rows, &(not &1.total?)))
@@ -165,9 +167,13 @@ defmodule QuantumBillingWeb.DashboardLive do
 
           <.donut_chart
             :if={@donut_segments != []}
+            id="dashboard-status-donut"
             segments={@donut_segments}
             total={@donut_total}
+            total_label="Invoices"
             palette={:color}
+            currency={@currency}
+            show_percent
           />
           <.empty_state
             :if={@donut_segments == []}
@@ -394,19 +400,32 @@ defmodule QuantumBillingWeb.DashboardLive do
     end
   end
 
-  defp donut_segments(status_counts) do
-    [
+  # Every invoice status, in the order an invoice moves through them. Adjacent
+  # colours are kept apart for colour-blind readers; the two greys are Draft and
+  # Cancelled, the states with nothing yet or nothing left to act on.
+  @donut_statuses [
+    {"Draft", :neutral},
+    {"Pending E-Invoice", :medium},
+    {"E-Invoice Generated", :strong},
+    {"Paid", :positive},
+    {"Credited", :muted},
+    {"E-Invoice Failed", :soft},
+    {"Cancelled", :faint}
+  ]
+
+  defp donut_segments(status_totals) do
+    @donut_statuses
+    |> Enum.map(fn {status, tone} ->
+      %{count: count, amount: amount} = Map.get(status_totals, status, %{count: 0, amount: 0})
+
       %{
-        label: "E-Invoice Generated",
-        value: status_counts["E-Invoice Generated"] || 0,
-        tone: :strong
-      },
-      %{label: "Draft", value: status_counts["Draft"] || 0, tone: :medium},
-      # :positive, not :soft, which is the failure red.
-      %{label: "Paid", value: status_counts["Paid"] || 0, tone: :positive},
-      %{label: "Credited", value: status_counts["Credited"] || 0, tone: :muted},
-      %{label: "Cancelled", value: status_counts["Cancelled"] || 0, tone: :faint}
-    ]
+        label: status,
+        value: count,
+        amount: amount,
+        tone: tone,
+        href: ~p"/invoices?#{[status: status]}"
+      }
+    end)
     |> Enum.reject(&(&1.value == 0))
   end
 

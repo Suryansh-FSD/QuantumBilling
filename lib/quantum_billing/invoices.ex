@@ -339,6 +339,15 @@ defmodule QuantumBilling.Invoices do
     |> Map.new()
   end
 
+  @doc "How many invoices are in each status, and what they come to: `%{status => %{count:, amount:}}`."
+  def status_totals do
+    Invoice.kept()
+    |> group_by([i], i.status)
+    |> select([i], {i.status, count(i.id), type(coalesce(sum(i.grand_total), 0), :integer)})
+    |> Repo.all()
+    |> Map.new(fn {status, count, amount} -> {status, %{count: count, amount: amount}} end)
+  end
+
   defp search_where(query, blank) when blank in [nil, ""], do: query
 
   defp search_where(query, search) do

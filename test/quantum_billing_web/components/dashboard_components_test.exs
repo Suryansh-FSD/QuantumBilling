@@ -54,6 +54,49 @@ defmodule QuantumBillingWeb.DashboardComponentsTest do
     end
   end
 
+  describe "donut_chart/1 detail" do
+    test "leaves a gap between segments, but none on a lone one" do
+      html = donut(segments: @segments, total: 14)
+      # 8 of 14 is 57.143 of the ring, less the 0.8 gap.
+      assert html =~ "--dash: 56.343 43.657"
+
+      lone = donut(segments: [%{label: "Draft", value: 3, tone: :neutral}], total: 3)
+      assert lone =~ "--dash: 100.0 0.0"
+    end
+
+    test "shows amounts in the currency, and links legend rows that have an href" do
+      segments = [
+        %{
+          label: "Draft",
+          value: 1,
+          amount: 1_000_00,
+          tone: :neutral,
+          href: "/invoices?status=Draft"
+        },
+        %{
+          label: "Paid",
+          value: 2,
+          amount: 2_500_00,
+          tone: :positive,
+          href: "/invoices?status=Paid"
+        }
+      ]
+
+      html = donut(segments: segments, total: 3, currency: "INR", palette: :color)
+
+      assert html =~ "₹1,000"
+      assert html =~ "₹2,500"
+      # The centre adds them up.
+      assert html =~ "₹3,500"
+      assert html =~ ~s(href="/invoices?status=Paid")
+      assert html =~ "stroke-slate-400"
+    end
+
+    test "names every segment for screen readers" do
+      assert donut(segments: @segments, total: 14) =~ "<title>Generated: 8, 57.1%</title>"
+    end
+  end
+
   describe "area_chart/1 curve" do
     defp chart(values) do
       render_component(&DashboardComponents.area_chart/1,
