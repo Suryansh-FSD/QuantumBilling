@@ -29,6 +29,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
      |> assign(:sort_dir, :desc)
      |> assign(:page, 1)
      |> assign(:per_page, @per_page)
+     |> assign(:row_offset, 0)
      |> assign(:loaded?, false)
      |> assign(:panel_quotation, nil)
      |> close_cell()
@@ -286,6 +287,7 @@ defmodule QuantumBillingWeb.QuotationsLive do
     |> assign(:empty?, result.rows == [])
     |> assign(:has_next, result.has_next?)
     |> assign(:page, result.page)
+    |> assign(:row_offset, (result.page - 1) * result.per_page)
     |> stream(:quotations, result.rows, reset: true)
   end
 
@@ -377,9 +379,10 @@ defmodule QuantumBillingWeb.QuotationsLive do
         </.empty_state>
 
         <div :if={not @empty? or @live_action == :new} class="overflow-x-auto">
-          <table class="table table-fixed min-w-[52rem]">
+          <table class="table table-fixed min-w-[55.5rem]">
             <thead>
               <tr class={table_head_class()}>
+                <th class="w-14 text-center">S.No</th>
                 <th class="w-36">
                   <.sortable_th label="Quotation" field={:number} />
                 </th>
@@ -402,12 +405,19 @@ defmodule QuantumBillingWeb.QuotationsLive do
               </tr>
             </thead>
 
-            <tbody id="quotations" phx-update="stream">
+            <%!-- A stream has no index, so a CSS counter numbers the rows. --%>
+            <tbody
+              id="quotations"
+              phx-update="stream"
+              style={"counter-reset: qb-serial #{@row_offset}"}
+            >
               <tr
                 :for={{dom_id, quotation} <- @streams.quotations}
                 id={dom_id}
                 class={table_row_class()}
               >
+                <td class="qb-serial-cell whitespace-nowrap text-center text-(--qb-faint) tabular-nums [counter-increment:qb-serial] before:content-[counter(qb-serial)]">
+                </td>
                 <td class="truncate whitespace-nowrap font-medium">
                   <.link navigate={~p"/quotations/#{quotation}"} class="hover:underline">
                     {quotation.number}
@@ -491,10 +501,9 @@ defmodule QuantumBillingWeb.QuotationsLive do
                 :if={@live_action == :new}
                 id="quotations-draft"
                 label="Untitled quotation"
-                columns={7}
-                serial={false}
+                columns={8}
               />
-              <.table_add_row id="quotations-add-new" patch={~p"/quotations/new"} columns={7} />
+              <.table_add_row id="quotations-add-new" patch={~p"/quotations/new"} columns={8} />
             </tbody>
           </table>
         </div>

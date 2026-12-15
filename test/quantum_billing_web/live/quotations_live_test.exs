@@ -59,6 +59,18 @@ defmodule QuantumBillingWeb.QuotationsLiveTest do
       assert has_element?(view, "#new-quotation")
     end
 
+    test "numbers the rows in an S.No column, counting on from earlier pages", %{
+      conn: conn,
+      scope: scope
+    } do
+      quotation = quotation_fixture(scope)
+      {:ok, view, _html} = live(conn, ~p"/quotations")
+
+      assert has_element?(view, "thead th", "S.No")
+      assert has_element?(view, "#quotation-#{quotation.id} td.qb-serial-cell:first-child")
+      assert has_element?(view, ~s(#quotations[style="counter-reset: qb-serial 0"]))
+    end
+
     test "search narrows the list", %{conn: conn, scope: scope} do
       bluewave = quotation_fixture(scope, %{"client_name" => "Bluewave Retail"})
       green = quotation_fixture(scope, %{"client_name" => "Green Leaf"})
