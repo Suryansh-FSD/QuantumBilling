@@ -625,68 +625,53 @@ defmodule QuantumBillingWeb.ClientsLive do
                         <.icon name="hero-eye" class="size-4" />
                       </.link>
 
-                      <%!-- Opens upward on the lower rows so the menu stays inside the card. --%>
-                      <div class={[
-                        "dropdown dropdown-end",
-                        index >= div(length(@rows), 2) && "dropdown-top"
-                      ]}>
-                        <div
-                          tabindex="0"
-                          role="button"
-                          class={row_action_class()}
-                          aria-label={"More actions for #{row.name}"}
-                        >
-                          <.icon name="hero-ellipsis-vertical" class="size-4" />
-                        </div>
+                      <.row_menu
+                        id={"client-menu-#{row.id}"}
+                        label={"More actions for #{row.name}"}
+                      >
+                        <li>
+                          <.link
+                            id={"edit-client-#{row.id}"}
+                            patch={~p"/clients/#{row.id}/edit"}
+                          >
+                            <.icon name="hero-pencil-square" class="size-4" /> Edit client
+                          </.link>
+                        </li>
 
-                        <ul
-                          tabindex="0"
-                          class="dropdown-content menu z-20 w-52 rounded-box border border-base-300 bg-base-100 p-1.5 shadow-lg"
-                        >
-                          <li>
-                            <.link
-                              id={"edit-client-#{row.id}"}
-                              patch={~p"/clients/#{row.id}/edit"}
-                            >
-                              <.icon name="hero-pencil-square" class="size-4" /> Edit client
-                            </.link>
-                          </li>
+                        <li>
+                          <.link navigate={~p"/invoices?q=#{row.name}"}>
+                            <.icon name="hero-document-text" class="size-4" /> View invoices
+                          </.link>
+                        </li>
 
-                          <li>
-                            <.link navigate={~p"/invoices?q=#{row.name}"}>
-                              <.icon name="hero-document-text" class="size-4" /> View invoices
-                            </.link>
-                          </li>
+                        <li>
+                          <.link navigate={~p"/invoices/new"}>
+                            <.icon name="hero-plus" class="size-4" /> New invoice
+                          </.link>
+                        </li>
 
-                          <li>
-                            <.link navigate={~p"/invoices/new"}>
-                              <.icon name="hero-plus" class="size-4" /> New invoice
-                            </.link>
-                          </li>
+                        <li class="menu-title px-3 pt-2 text-xs">Status</li>
 
-                          <li class="menu-title px-3 pt-2 text-xs">Status</li>
-
-                          <li :for={status <- Clients.statuses()}>
-                            <button
-                              type="button"
-                              phx-click="set_status"
-                              phx-value-id={row.id}
-                              phx-value-status={status}
-                              disabled={row.status == status}
-                              class={row.status == status && "text-base-content/45"}
-                            >
-                              <.icon
-                                name={
-                                  if row.status == status,
-                                    do: "hero-check-circle",
-                                    else: "hero-arrow-right-circle"
-                                }
-                                class="size-4"
-                              /> {status}
-                            </button>
-                          </li>
-                        </ul>
-                      </div>
+                        <li :for={status <- Clients.statuses()}>
+                          <button
+                            type="button"
+                            phx-click="set_status"
+                            phx-value-id={row.id}
+                            phx-value-status={status}
+                            disabled={row.status == status}
+                            class={row.status == status && "text-base-content/45"}
+                          >
+                            <.icon
+                              name={
+                                if row.status == status,
+                                  do: "hero-check-circle",
+                                  else: "hero-arrow-right-circle"
+                              }
+                              class="size-4"
+                            /> {status}
+                          </button>
+                        </li>
+                      </.row_menu>
 
                       <button
                         type="button"

@@ -611,6 +611,77 @@ defmodule QuantumBillingWeb.SharedComponents do
   end
 
   @doc """
+  A row's "more actions" menu (the ⋮ button). The menu is placed against the
+  window rather than the row, so the table's scroll box and the card's rounded
+  corners can't cut it off. It opens below the button, or above it when there
+  isn't room below, and closes when the page scrolls.
+  """
+  attr :id, :string, required: true
+  attr :label, :string, required: true, doc: "the button's accessible name"
+  attr :class, :any, default: "w-52", doc: "for the menu, usually its width"
+  slot :inner_block, required: true, doc: "the `<li>` items"
+
+  def row_menu(assigns) do
+    ~H"""
+    <div id={@id} class="dropdown dropdown-end" phx-hook=".FloatingMenu">
+      <div tabindex="0" role="button" class={row_action_class()} aria-label={@label}>
+        <.icon name="hero-ellipsis-vertical" class="size-4" />
+      </div>
+
+      <ul
+        tabindex="0"
+        class={[
+          "dropdown-content menu z-50 rounded-box border border-base-300 bg-base-100 p-1.5 text-sm shadow-lg",
+          @class
+        ]}
+      >
+        {render_slot(@inner_block)}
+      </ul>
+    </div>
+
+    <script :type={Phoenix.LiveView.ColocatedHook} name=".FloatingMenu">
+      // daisyUI opens the menu on focus; this only decides where it goes.
+      export default {
+        mounted() {
+          this.trigger = this.el.querySelector("[role=button]")
+          this.menu = this.el.querySelector(".dropdown-content")
+          this.onFocus = () => this.place()
+          this.onAway = () => {
+            if (this.el.contains(document.activeElement)) document.activeElement.blur()
+          }
+          this.el.addEventListener("focusin", this.onFocus)
+          // Capture, so scrolling the table's own box closes it too.
+          window.addEventListener("scroll", this.onAway, true)
+          window.addEventListener("resize", this.onAway)
+        },
+        updated() {
+          if (this.el.contains(document.activeElement)) this.place()
+        },
+        destroyed() {
+          window.removeEventListener("scroll", this.onAway, true)
+          window.removeEventListener("resize", this.onAway)
+        },
+        place() {
+          const gap = 4, edge = 8
+          const button = this.trigger.getBoundingClientRect()
+          const s = this.menu.style
+          s.position = "fixed"
+          s.margin = "0"
+          s.right = "auto"
+          s.bottom = "auto"
+          const width = this.menu.offsetWidth, height = this.menu.offsetHeight
+          const below = button.bottom + gap
+          const above = button.top - gap - height
+          const fitsBelow = below + height <= window.innerHeight - edge
+          s.top = `${fitsBelow || above < edge ? below : above}px`
+          s.left = `${Math.max(edge, Math.min(button.right - width, window.innerWidth - width - edge))}px`
+        }
+      }
+    </script>
+    """
+  end
+
+  @doc """
   The bar between the page title and a list, as in Twenty: the view's name and
   record count on the left; search, filters and an Options menu on the right.
   """

@@ -523,34 +523,20 @@ defmodule QuantumBillingWeb.InvoicesLive do
                         <.icon name="hero-eye" class="size-4" />
                       </.link>
 
-                      <div class="dropdown dropdown-end">
-                        <div
-                          tabindex="0"
-                          role="button"
-                          class={row_action_class()}
-                          aria-label="More actions"
-                        >
-                          <.icon name="hero-ellipsis-vertical" class="size-4" />
-                        </div>
+                      <.row_menu id={"invoice-menu-#{row.id}"} label="More actions" class="w-48">
+                        <li>
+                          <.link id={"edit-invoice-#{row.id}"} patch={~p"/invoices/#{row.id}/edit"}>
+                            <.icon name="hero-pencil-square" class="size-4" /> Edit
+                          </.link>
+                        </li>
 
-                        <ul
-                          tabindex="0"
-                          class="dropdown-content menu z-10 mt-1 w-48 rounded-box border border-base-300 bg-base-100 p-1.5 text-sm shadow-lg"
-                        >
-                          <li>
-                            <.link id={"edit-invoice-#{row.id}"} patch={~p"/invoices/#{row.id}/edit"}>
-                              <.icon name="hero-pencil-square" class="size-4" /> Edit
-                            </.link>
-                          </li>
-
-                          <li>
-                            <%!-- Real navigation: the print view is a plain page. --%>
-                            <.link href={~p"/invoices/#{row.id}/pdf/download"}>
-                              <.icon name="hero-arrow-down-tray" class="size-4" /> Download as PDF
-                            </.link>
-                          </li>
-                        </ul>
-                      </div>
+                        <li>
+                          <%!-- Real navigation: the print view is a plain page. --%>
+                          <.link href={~p"/invoices/#{row.id}/pdf/download"}>
+                            <.icon name="hero-arrow-down-tray" class="size-4" /> Download as PDF
+                          </.link>
+                        </li>
+                      </.row_menu>
 
                       <button
                         type="button"
