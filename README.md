@@ -17,11 +17,28 @@
     <a href="https://osworks.in"><b>OSWORKS</b></a>
 </p>
 
+<p align="center">
+  <a href="https://peerlist.io/phravin/project/quantumbilling" target="_blank" rel="noreferrer">
+    <img
+      src="https://peerlist.io/api/v1/projects/embed/PRJHKKDBR98RMMRJDCLOLRA9L7RMGK?showUpvote=false&theme=light"
+      alt="QuantumBilling on Peerlist"
+      height="72"
+    />
+  </a>
+  <a href="https://www.saashub.com/quantumbilling-online?utm_source=badge&utm_campaign=badge&utm_content=quantumbilling-online&badge_variant=color&badge_kind=approved" target="_blank" rel="noreferrer">
+    <img
+      src="https://cdn-b.saashub.com/img/badges/approved-color.png?v=1"
+      alt="QuantumBilling.online badge on SaaSHub"
+      width="150"
+    />
+  </a>
+</p>
+
 <p>
     <a href="docs/assets/screenshots/dashboard.png">
       <img
         src="docs/assets/screenshots/dashboard.png"
-        alt="QuantumBilling dashboard: invoices issued, tax liability, receivables, GST by month, invoices by status, top clients and the compliance calendar"
+        alt="QuantumBilling dashboard: invoices issued, tax liability, receivables, GST by month, invoices by status, the tax summary, top clients and the compliance calendar"
         width="100%"
       />
     </a>
@@ -175,7 +192,16 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/invoices.png">
       <img
         src="docs/assets/screenshots/invoices.png"
-        alt="Invoices: every invoice with its client, dates, total and status, plus search, a status filter and CSV export"
+        alt="Invoices: every invoice with its client, dates, total and status, with search, a status filter, an Options menu and an Add New row"
+        width="100%"
+      />
+    </a>
+  </p>
+  <p>
+    <a href="docs/assets/screenshots/invoice-editor.png">
+      <img
+        src="docs/assets/screenshots/invoice-editor.png"
+        alt="Invoice editor in a side panel beside the list: invoice type, design, number, dates, place of supply, payment terms and the client"
         width="100%"
       />
     </a>
@@ -184,7 +210,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/invoice.png">
       <img
         src="docs/assets/screenshots/invoice.png"
-        alt="Invoice: a paid GST tax invoice whose banner marks its IRN as a demo, not registered with the IRP"
+        alt="Invoice: a GST tax invoice whose banners mark its IRN and e-way bill as demos, not filed with the government"
         width="100%"
       />
     </a>
@@ -193,7 +219,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/designer.png">
       <img
         src="docs/assets/screenshots/designer.png"
-        alt="Invoice designer: type, spacing, page size, layout blocks, logo, frame, watermark and letterhead, with a live preview"
+        alt="Invoice designer: fonts, spacing, labels, table and page settings, blocks to add, logo, frame, watermark and letterhead, with a live preview"
         width="100%"
       />
     </a>
@@ -211,7 +237,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/clients.png">
       <img
         src="docs/assets/screenshots/clients.png"
-        alt="Clients: GSTIN, contact details and the outstanding amount for each client"
+        alt="Clients: GSTIN, email, phone, city and state, and the amount outstanding for each client"
         width="100%"
       />
     </a>
@@ -220,7 +246,7 @@ A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the 
     <a href="docs/assets/screenshots/recurring.png">
       <img
         src="docs/assets/screenshots/recurring.png"
-        alt="Recurring billing: monthly, quarterly and annual profiles with frequency, next run date and status"
+        alt="Recurring billing: monthly, quarterly and annual profiles with frequency, next run date, auto-email and status"
         width="100%"
       />
     </a>
