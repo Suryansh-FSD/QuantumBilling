@@ -420,7 +420,7 @@ defmodule QuantumBillingWeb.Layouts do
     """
   end
 
-  defp business_logo(%{business: %{}, logo_path: "/uploads/" <> _ = path}), do: path
+  defp business_logo(%{business: %{}, logo_url: "/uploads/" <> _ = url}), do: url
   defp business_logo(_scope), do: nil
 
   attr :notifications, :list, required: true

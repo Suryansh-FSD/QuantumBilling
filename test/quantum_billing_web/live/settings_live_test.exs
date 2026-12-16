@@ -897,7 +897,7 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert has_element?(view, "#company-logo[src^='data:image/png']")
 
       # The sidebar's business tile turns into the logo without a reload.
-      assert has_element?(view, ~s|#business-switcher img[src="#{path}"]|)
+      assert has_element?(view, ~s|#business-switcher img[src^="#{path}?v="]|)
     end
 
     test "the Company Profile removes the logo, and the sidebar falls back to the initial",
@@ -937,7 +937,26 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       {:ok, view, _html} = live(conn, ~p"/clients")
-      assert has_element?(view, ~s|#business-switcher img[src="#{path}"]|)
+      assert has_element?(view, ~s|#business-switcher img[src^="#{path}?v="]|)
+    end
+
+    # A saved path whose file is gone (say, a cleaned build folder) must not
+    # draw a broken image: the sidebar and the profile show the initials.
+    test "a logo whose file is missing falls back to the initial", %{conn: conn} do
+      {:ok, _} =
+        Settings.update_section(
+          Settings.get_organization(),
+          %{"doc_logo_path" => "/uploads/biz_1-#{String.duplicate("0", 32)}.png"},
+          :customization
+        )
+
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      refute has_element?(view, "#business-switcher img")
+      assert has_element?(view, "#company-initials")
+      refute has_element?(view, "#company-logo")
+      # Still removable, so the stale path can be cleared.
+      assert has_element?(view, "#company-remove-logo")
     end
 
     test "explains size and type validation errors in the picker", %{conn: conn} do

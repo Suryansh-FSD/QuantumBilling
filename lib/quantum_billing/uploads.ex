@@ -106,6 +106,23 @@ defmodule QuantumBilling.Uploads do
   end
 
   @doc """
+  The URL to show a stored upload at, or `nil` when its file is not on this
+  server. The file's modification time rides along as `?v=`, so a file that
+  is restored or uploaded again gets a fresh URL rather than an image the
+  browser already failed to load. `/uploads/:file` ignores the query.
+  """
+  def versioned_url("/uploads/" <> name) do
+    with {:ok, file, _content_type} <- locate(name),
+         {:ok, %File.Stat{mtime: mtime}} <- File.stat(file, time: :posix) do
+      "/uploads/#{name}?v=#{mtime}"
+    else
+      _missing -> nil
+    end
+  end
+
+  def versioned_url(_path), do: nil
+
+  @doc """
   Gives the current business its own copy of another business's upload: `{:ok, path}`.
 
   A backup restored into another business still points at the first one's

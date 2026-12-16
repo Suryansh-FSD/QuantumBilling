@@ -1335,7 +1335,8 @@ defmodule QuantumBillingWeb.SettingsLive do
 
         <div class="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end">
           <span class="-mt-10 flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm ring-4 ring-base-100">
-            <%= if @organization.doc_logo_path do %>
+            <%!-- Only a logo whose file could be read; a missing file shows the initials. --%>
+            <%= if @logo_src do %>
               <img
                 id="company-logo"
                 src={@logo_src}
