@@ -128,6 +128,18 @@ defmodule QuantumBillingWeb.InlineCellLiveTest do
       assert has_element?(view, "##{cell}-open", "Bengaluru, Karnataka")
     end
 
+    test "a cleared name keeps the cell open with its error", %{conn: conn} do
+      client = client_fixture(%{})
+      cell = "client-#{client.id}-cell-name"
+      {:ok, view, _html} = live(conn, ~p"/clients")
+
+      open_cell(view, cell)
+      save_cell(view, cell, client.id, "name", %{"name" => ""})
+
+      assert has_element?(view, "##{cell}-form .qb-field-error")
+      assert Clients.get_client(client.id).name == client.name
+    end
+
     test "Escape closes the cell without saving", %{conn: conn} do
       client = client_fixture(%{})
       cell = "client-#{client.id}-cell-name"
@@ -218,6 +230,50 @@ defmodule QuantumBillingWeb.InlineCellLiveTest do
       assert Invoices.get_invoice(invoice.id).due_date == ~D[2024-06-12]
     end
 
+    test "a due date edit is refused once the invoice is issued elsewhere", %{conn: conn} do
+      invoice = draft_invoice()
+      cell = "invoice-#{invoice.id}-cell-due"
+      {:ok, view, _html} = live(conn, ~p"/invoices")
+
+      open_cell(view, cell)
+
+      invoice
+      |> Ecto.Changeset.change(status: "Sent")
+      |> Repo.update!()
+
+      save_cell(view, cell, invoice.id, "due", %{
+        "payment_terms" => "Net 15 Days",
+        "due_date" => "2024-07-01"
+      })
+
+      refute has_element?(view, "##{cell}-form")
+      refute has_element?(view, "##{cell}-open")
+      assert render(view) =~ "Not saved. This invoice is no longer a draft."
+      assert Invoices.get_invoice(invoice.id).due_date == ~D[2024-06-12]
+    end
+
+    test "a term change does not write over a due date changed elsewhere", %{conn: conn} do
+      invoice = draft_invoice()
+      cell = "invoice-#{invoice.id}-cell-due"
+      {:ok, view, _html} = live(conn, ~p"/invoices")
+
+      open_cell(view, cell)
+
+      invoice
+      |> Ecto.Changeset.change(due_date: ~D[2024-06-20])
+      |> Repo.update!()
+
+      save_cell(view, cell, invoice.id, "due", %{
+        "payment_terms" => "Net 30 Days",
+        "due_date" => "2024-06-12"
+      })
+
+      assert render(view) =~ "This invoice changed while you were editing it."
+      saved = Invoices.get_invoice(invoice.id)
+      assert saved.due_date == ~D[2024-06-20]
+      assert saved.payment_terms == "Net 15 Days"
+    end
+
     test "a draft field outside the allowlist is refused", %{conn: conn} do
       invoice = draft_invoice()
       {:ok, view, _html} = live(conn, ~p"/invoices")
@@ -248,6 +304,22 @@ defmodule QuantumBillingWeb.InlineCellLiveTest do
       saved = Quotations.get_quotation(quotation.id)
       assert Date.to_iso8601(saved.valid_until) == new_date
       assert saved.template_id == quotation.template_id
+    end
+
+    test "a valid-until edit is refused once the quotation is sent elsewhere",
+         %{conn: conn, scope: scope} do
+      quotation = quotation_fixture(scope)
+      cell = "quotation-#{quotation.id}-cell-valid_until"
+      new_date = quotation.valid_until |> Date.add(15) |> Date.to_iso8601()
+      {:ok, view, _html} = live(conn, ~p"/quotations")
+
+      open_cell(view, cell)
+      {:ok, _sent} = Quotations.mark_sent(scope, quotation)
+      save_cell(view, cell, quotation.id, "valid_until", %{"valid_until" => new_date})
+
+      stored = Quotations.get_quotation(quotation.id)
+      assert stored.valid_until == quotation.valid_until
+      assert stored.revision == quotation.revision
     end
 
     test "an accepted quotation's valid-until is read-only", %{conn: conn, scope: scope} do

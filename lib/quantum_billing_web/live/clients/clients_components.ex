@@ -48,7 +48,8 @@ defmodule QuantumBillingWeb.ClientsComponents do
   end
 
   defp initials(name) do
-    case String.split(name, ~r/\s+/, trim: true) do
+    case String.split(name || "", ~r/\s+/, trim: true) do
+      [] -> "?"
       [single] -> single |> String.slice(0, 2) |> String.upcase()
       [first, second | _] -> String.upcase(first_char(first) <> first_char(second))
     end

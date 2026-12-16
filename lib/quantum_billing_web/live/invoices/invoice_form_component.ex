@@ -51,8 +51,8 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
   alias QuantumBillingWeb.HsnSuggestions
 
   @impl true
-  def update(%{clear_hsn_notice: index}, socket),
-    do: {:ok, HsnSuggestions.clear_notice(socket, index)}
+  def update(%{clear_hsn_notice: note}, socket),
+    do: {:ok, HsnSuggestions.clear_notice(socket, note)}
 
   def update(%{invoice: invoice} = assigns, socket) do
     socket =
@@ -60,18 +60,28 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
       |> assign(Map.drop(assigns, [:invoice, :from_quotation]))
       |> assign_settings()
 
+    from_quotation = Map.get(assigns, :from_quotation)
+
     # The same record coming back (the URL patched to it after the create, or
-    # the list reloaded) keeps what is being typed.
-    if same_record?(socket.assigns[:invoice], invoice) do
+    # the list reloaded) keeps what is being typed. A new one is the same only
+    # from the same source: "+ Add New" beside an open conversion starts over,
+    # so a plain-looking invoice never saves as quotation A's conversion.
+    if same_record?(socket.assigns[:invoice], invoice) and
+         same_source?(socket.assigns[:from_quotation], from_quotation, invoice) do
       {:ok, socket}
     else
-      {:ok, init(socket, invoice, Map.get(assigns, :from_quotation))}
+      {:ok, init(socket, invoice, from_quotation)}
     end
   end
 
-  defp same_record?(%Invoice{id: nil}, %Invoice{id: nil}), do: true
   defp same_record?(%Invoice{id: id}, %Invoice{id: id}), do: true
   defp same_record?(_held, _given), do: false
+
+  defp same_source?(held, given, %Invoice{id: nil}), do: source_id(held) == source_id(given)
+  defp same_source?(_held, _given, _saved), do: true
+
+  defp source_id(%Quotation{id: id}), do: id
+  defp source_id(_none), do: nil
 
   defp assign_settings(%{assigns: %{organization: _}} = socket), do: socket
 
@@ -199,7 +209,8 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
       |> DocumentForm.match_typed_client(event["_target"], "invoice")
       |> DocumentForm.apply_client_choice(socket)
 
-    params = params |> DocumentForm.pan_from_gstin() |> apply_payment_term()
+    params =
+      params |> DocumentForm.pan_from_gstin() |> apply_payment_term(term_moved?(event["_target"]))
 
     {:noreply,
      socket
@@ -229,9 +240,19 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
 
   def handle_event("save", %{"invoice" => params} = event, socket) do
     {params, _socket} = DocumentForm.apply_client_choice(params, socket)
-    params = params |> DocumentForm.pan_from_gstin() |> apply_payment_term()
 
-    persist(params, nil, after_save(event), socket)
+    params =
+      params
+      |> DocumentForm.pan_from_gstin()
+      |> apply_payment_term(term_changed?(params, socket.assigns))
+
+    # Leaving the field for the footer button may have autosaved this already:
+    # a second write of the same values would only repeat the webhook.
+    if saved_draft_unchanged?(socket, params) do
+      saved(socket, socket.assigns.invoice, :saved, after_save(event))
+    else
+      persist(params, nil, after_save(event), socket)
+    end
   end
 
   def handle_event("confirm_quotation_total", _params, socket) do
@@ -250,6 +271,14 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
 
   defp after_save(%{"after" => "close"}), do: :close
   defp after_save(_event), do: :open
+
+  defp saved_draft_unchanged?(%{assigns: %{invoice: %Invoice{id: id}} = assigns} = socket, params)
+       when id != nil do
+    changeset = preview_changeset(socket, params)
+    autosaves?(assigns) and changeset.valid? and changeset.changes == %{}
+  end
+
+  defp saved_draft_unchanged?(_socket, _params), do: false
 
   # Saves the form as last validated, when it is a draft that changed and is
   # valid. Never a conversion or an issued invoice: those save when asked.
@@ -272,8 +301,12 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
       form.source.changes == %{} ->
         socket |> assign(:status, :saved) |> remember_saved()
 
+      # Draft-only under the write lock: never onto an invoice another
+      # session issued or binned since it opened.
       true ->
-        socket |> written(Invoices.update_invoice(invoice, form.params), :updated) |> elem(1)
+        socket
+        |> written(Invoices.update_invoice(invoice, form.params, draft_only: true), :updated)
+        |> elem(1)
     end
   end
 
@@ -306,6 +339,18 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
 
   defp written(socket, {:error, %Ecto.Changeset{} = changeset}, _event) do
     {:error, socket |> assign(:status, :invalid) |> assign_form(changeset)}
+  end
+
+  # Issued or binned elsewhere: what was typed stays, unsaved, and the header
+  # says so. An issued one now reads as issued, so autosave stops.
+  defp written(socket, {:error, reason}, _event) when reason in [:not_draft, :not_found] do
+    socket =
+      case Invoices.get_invoice(socket.assigns.invoice.id) do
+        nil -> assign(socket, :status, :binned)
+        current -> socket |> assign(:invoice, current) |> assign(:status, :not_draft)
+      end
+
+    {:error, socket}
   end
 
   defp remember_saved(socket), do: assign(socket, :saved_params, socket.assigns.form.params)
@@ -379,15 +424,14 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
   defp notify(message), do: send(self(), {__MODULE__, message})
 
   # The form as typed, validated for the live summary; nothing is saved.
-  defp preview(socket, params) do
+  defp preview(socket, params), do: assign_form(socket, preview_changeset(socket, params))
+
+  defp preview_changeset(socket, params) do
     %{invoice: invoice, organization: organization} = socket.assigns
 
-    changeset =
-      invoice
-      |> Invoices.change_invoice(params, preview_trusted(organization, invoice))
-      |> Map.put(:action, :validate)
-
-    assign_form(socket, changeset)
+    invoice
+    |> Invoices.change_invoice(params, preview_trusted(organization, invoice))
+    |> Map.put(:action, :validate)
   end
 
   defp assign_form(socket, %Ecto.Changeset{} = changeset) do
@@ -405,7 +449,11 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
   end
 
   # A named term implies the due date; "Custom" leaves whatever is in the box.
-  defp apply_payment_term(params) do
+  # Only when the term or the invoice date moved: a due date set by hand (the
+  # list's inline editor allows it) survives an edit to anything else.
+  defp apply_payment_term(params, false), do: params
+
+  defp apply_payment_term(params, true) do
     with {:ok, invoice_date} <- Date.from_iso8601(params["invoice_date"] || ""),
          %Date{} = due <- Invoice.due_date_for(invoice_date, params["payment_terms"]) do
       Map.put(params, "due_date", Date.to_iso8601(due))
@@ -413,6 +461,22 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
       _custom_or_invalid -> params
     end
   end
+
+  defp term_moved?(["invoice", field]) when field in ["payment_terms", "invoice_date"], do: true
+  defp term_moved?(_target), do: false
+
+  # A submit carries what was last validated, so it moves the due date only if
+  # the term or date differ from that, or from the stored invoice when nothing
+  # was validated yet (a submit with no change event first).
+  defp term_changed?(params, %{form: form, invoice: invoice}) do
+    Enum.any?(["payment_terms", "invoice_date"], fn key ->
+      params[key] != (form.params[key] || stored_param(invoice, key))
+    end)
+  end
+
+  defp stored_param(invoice, "payment_terms"), do: invoice.payment_terms
+  defp stored_param(%{invoice_date: nil}, "invoice_date"), do: nil
+  defp stored_param(invoice, "invoice_date"), do: Date.to_iso8601(invoice.invoice_date)
 
   defp default_term(%Organization{invoice_due_days: days}) do
     Enum.find(Invoice.payment_terms(), "Net 30 Days", &(&1 == "Net #{days} Days"))
@@ -693,10 +757,15 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
         // Leaving a field saves the document. LiveView sends the field's own
         // change first (a debounced input flushes on blur), so the save sees it.
         // The server skips it when nothing changed, or when this document only
-        // saves when asked.
+        // saves when asked. Focus going to one of this form's own submit buttons
+        // (the footer's, outside the form) skips it: the submit saves instead.
         export default {
           mounted() {
-            this.el.addEventListener("focusout", () => this.pushEventTo(this.el, "autosave", {}))
+            this.el.addEventListener("focusout", (e) => {
+              const to = e.relatedTarget
+              if (to && to.type === "submit" && to.form === this.el) return
+              this.pushEventTo(this.el, "autosave", {})
+            })
           }
         }
       </script>
@@ -706,6 +775,13 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
 
   defp status(:error, _autosaves?, _from), do: {:error, "Please fix the highlighted fields."}
   defp status(:invalid, _autosaves?, _from), do: {:error, "Fix the highlighted fields to save"}
+
+  defp status(:not_draft, _autosaves?, _from),
+    do: {:error, "Not saved — it was issued elsewhere. Save to keep your edits."}
+
+  defp status(:binned, _autosaves?, _from),
+    do: {:error, "Not saved — this invoice was moved to the Bin."}
+
   defp status(_status, false, %Quotation{}), do: {:muted, "Saves when you press Save"}
   defp status(:saved, false, _from), do: {:muted, "Issued — changes save when you press Save"}
   defp status(:draft, _autosaves?, _from), do: {:muted, "Not saved yet"}

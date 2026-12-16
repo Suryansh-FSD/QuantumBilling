@@ -959,7 +959,7 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
               "due_date" => "2024-01-01"
             })
         })
-        |> render_change()
+        |> render_change(%{"_target" => ["invoice", "payment_terms"]})
 
       # 28 May + 15 days.
       assert html =~ "2024-06-12"
@@ -981,6 +981,25 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
         |> render_change()
 
       assert html =~ "2024-07-15"
+    end
+
+    test "editing another field keeps a due date typed over the term", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      html =
+        view
+        |> form("#invoice-form", %{
+          "invoice" =>
+            valid_params(%{
+              "invoice_date" => "2024-05-28",
+              "payment_terms" => "Net 15 Days",
+              "due_date" => "2024-07-01"
+            })
+        })
+        |> render_change(%{"_target" => ["invoice", "remarks"]})
+
+      assert html =~ "2024-07-01"
+      refute html =~ "2024-06-12"
     end
   end
 end

@@ -135,6 +135,12 @@ defmodule QuantumBillingWeb.InvoicePanelLiveTest do
   test "Done saves and closes the panel", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/invoices/new")
 
+    # Done sits in the footer, outside the form, and submits it by its id.
+    assert has_element?(
+             view,
+             ~s(button#invoice-form-done[type="submit"][form="invoice-form"][name="after"][value="close"])
+           )
+
     view
     |> element("#invoice-form")
     |> render_submit(%{"invoice" => valid_params(), "after" => "close"})
@@ -144,6 +150,62 @@ defmodule QuantumBillingWeb.InvoicePanelLiveTest do
     assert [invoice] = Invoices.list_invoices()
     assert render(view) =~ "#{invoice.number} saved as a draft."
     assert has_element?(view, "#invoice-#{invoice.id}")
+  end
+
+  test "autosave stops once the invoice is issued elsewhere", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/invoices/new")
+    change(view, valid_params())
+    leave_field(view)
+    [%{id: id}] = Invoices.list_invoices()
+
+    id
+    |> Invoices.get_invoice()
+    |> Ecto.Changeset.change(status: "Sent")
+    |> Repo.update!()
+
+    change(view, valid_params(%{"remarks" => "Typed after issue"}))
+    leave_field(view)
+
+    assert has_element?(view, ~s(#invoice-save-status[data-status="not_draft"]))
+
+    assert has_element?(
+             view,
+             ~s(#invoice-form textarea[name="invoice[remarks]"]),
+             "Typed after issue"
+           )
+
+    assert Invoices.get_invoice(id).remarks in [nil, ""]
+  end
+
+  test "autosave stops once the invoice is moved to the Bin", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/invoices/new")
+    change(view, valid_params())
+    leave_field(view)
+    [%{id: id}] = Invoices.list_invoices()
+    {:ok, _} = id |> Invoices.get_invoice() |> Invoices.delete_invoice()
+
+    change(view, valid_params(%{"remarks" => "Typed after binning"}))
+    leave_field(view)
+
+    assert has_element?(view, ~s(#invoice-save-status[data-status="binned"]))
+  end
+
+  test "a new invoice opened over a conversion no longer converts the quotation",
+       %{conn: conn, scope: scope} do
+    quotation = QuantumBilling.QuotationsFixtures.accepted_quotation_fixture(scope)
+
+    {:ok, view, _html} = live(conn, ~p"/invoices/new?quotation=#{quotation.id}")
+    assert has_element?(view, "#from-quotation-banner")
+
+    render_patch(view, ~p"/invoices/new")
+    refute has_element?(view, "#from-quotation-banner")
+
+    view
+    |> element("#invoice-form")
+    |> render_submit(%{"invoice" => valid_params(), "after" => "close"})
+
+    assert [%{id: id}] = Invoices.list_invoices()
+    assert is_nil(Invoices.get_invoice(id).quotation_id)
   end
 
   test "an invoice that does not exist goes back to the list", %{conn: conn} do

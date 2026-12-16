@@ -668,4 +668,41 @@ defmodule QuantumBilling.InvoicesTest do
       assert %{currency: ["is not a supported currency"]} = errors_on(changeset)
     end
   end
+
+  # Autosave and the list's inline cells write only while the invoice is still
+  # a draft, checked under the row lock, so a save racing an issue or a move to
+  # the Bin cannot land on it.
+  describe "update_invoice/3 with draft_only" do
+    setup :setup_company
+
+    test "writes a draft" do
+      {:ok, invoice} = Invoices.create_invoice(attrs())
+
+      assert {:ok, updated} =
+               Invoices.update_invoice(invoice, %{"remarks" => "Thanks"}, draft_only: true)
+
+      assert updated.remarks == "Thanks"
+    end
+
+    test "refuses an invoice issued since it was read" do
+      {:ok, invoice} = Invoices.create_invoice(attrs())
+
+      invoice
+      |> Ecto.Changeset.change(status: "Sent")
+      |> QuantumBilling.Repo.update!()
+
+      assert Invoices.update_invoice(invoice, %{"remarks" => "Late"}, draft_only: true) ==
+               {:error, :not_draft}
+
+      assert Invoices.get_invoice(invoice.id).remarks in [nil, ""]
+    end
+
+    test "refuses an invoice moved to the Bin since it was read" do
+      {:ok, invoice} = Invoices.create_invoice(attrs())
+      {:ok, _} = Invoices.delete_invoice(invoice)
+
+      assert Invoices.update_invoice(invoice, %{"remarks" => "Late"}, draft_only: true) ==
+               {:error, :not_found}
+    end
+  end
 end

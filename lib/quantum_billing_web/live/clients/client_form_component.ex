@@ -549,7 +549,8 @@ defmodule QuantumBillingWeb.ClientFormComponent do
     """
   end
 
-  defp blank?(value), do: value in [nil, ""]
+  # Whitespace alone is blank too: a name of spaces shows as "Untitled".
+  defp blank?(value), do: value == nil or String.trim(to_string(value)) == ""
   defp blank_to(value, default), do: if(blank?(value), do: default, else: value)
 
   defp status_text(:draft), do: "Not saved yet"

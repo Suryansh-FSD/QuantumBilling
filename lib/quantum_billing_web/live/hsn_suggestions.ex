@@ -49,7 +49,8 @@ defmodule QuantumBillingWeb.HsnSuggestions do
       query: "",
       suggested: MapSet.new(),
       manual: MapSet.new(),
-      notice: nil
+      notice: nil,
+      notice_token: nil
     }
   end
 
@@ -227,7 +228,7 @@ defmodule QuantumBillingWeb.HsnSuggestions do
   note for a few seconds.
   """
   def picked(socket, index, code, rate) do
-    clear_notice_later(index)
+    token = clear_notice_later(index)
 
     type = code |> HsnFinder.code_type() |> to_string() |> String.upcase()
 
@@ -236,6 +237,7 @@ defmodule QuantumBillingWeb.HsnSuggestions do
         close(hsn)
         | suggested: MapSet.put(hsn.suggested, index),
           manual: MapSet.delete(hsn.manual, index),
+          notice_token: token,
           notice:
             {index,
              "Suggested #{type} #{code} at #{rate}% — please verify against your product classification."}
@@ -243,12 +245,28 @@ defmodule QuantumBillingWeb.HsnSuggestions do
     end)
   end
 
-  # The LiveView gets `{:clear_hsn_notice, index}`. A page that hosts the
-  # form in a LiveComponent forwards it with `send_update(clear_hsn_notice: index)`.
-  defp clear_notice_later(index),
-    do: Process.send_after(self(), {:clear_hsn_notice, index}, @notice_ms)
+  # The LiveView gets `{:clear_hsn_notice, {index, token}}`. A page that hosts
+  # the form in a LiveComponent forwards it with `send_update(clear_hsn_notice: ...)`.
+  # The token ties the timer to this one note: panels reuse the process and the
+  # component id, so a timer left by an earlier panel must not clear a new note
+  # on the same row.
+  defp clear_notice_later(index) do
+    token = make_ref()
+    Process.send_after(self(), {:clear_hsn_notice, {index, token}}, @notice_ms)
+    token
+  end
 
-  @doc "Clears the note, unless a later pick has replaced it."
+  @doc """
+  Clears the note, unless a later pick has replaced it. `{index, token}` is
+  what the timer sends; a bare index clears that row's note whatever its timer.
+  """
+  def clear_notice(socket, {index, token}) do
+    update(socket, fn
+      %{notice: {^index, _text}, notice_token: ^token} = hsn -> %{hsn | notice: nil}
+      hsn -> hsn
+    end)
+  end
+
   def clear_notice(socket, index) do
     update(socket, fn
       %{notice: {^index, _text}} = hsn -> %{hsn | notice: nil}

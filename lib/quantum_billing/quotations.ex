@@ -282,8 +282,14 @@ defmodule QuantumBilling.Quotations do
   Updates a Draft or Sent quotation; an Accepted or Declined one is locked
   (`{:error, :locked}`). The submitted revision must still be current, and the
   number and company block never change.
+
+  `draft_only: true` also refuses a quotation that is no longer a Draft
+  (`{:error, :not_draft}`), checked under the same lock as the write: for saves
+  made automatically or inline, which must never turn into a Sent revision.
   """
-  def update_quotation(actor, %Quotation{} = quotation, attrs) do
+  def update_quotation(actor, %Quotation{} = quotation, attrs, opts \\ []) do
+    draft_only? = Keyword.get(opts, :draft_only, false)
+
     trusted = attrs |> Invoices.resolve_template() |> Invoices.layout_snapshot()
 
     Repo.transaction(fn ->
@@ -299,6 +305,9 @@ defmodule QuantumBilling.Quotations do
 
         not Quotation.editable?(current) ->
           Repo.rollback(:locked)
+
+        draft_only? and current.status != "Draft" ->
+          Repo.rollback(:not_draft)
 
         true ->
           current

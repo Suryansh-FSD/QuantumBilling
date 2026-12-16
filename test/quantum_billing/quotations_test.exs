@@ -187,6 +187,19 @@ defmodule QuantumBilling.QuotationsTest do
       assert {:ok, _} = Quotations.update_quotation(scope, sent, %{"remarks" => "Revised"})
     end
 
+    test "draft_only refuses a quotation sent since it was read", %{scope: scope} do
+      quotation = quotation_fixture(scope)
+      {:ok, _sent} = Quotations.mark_sent(scope, quotation)
+
+      assert Quotations.update_quotation(scope, quotation, %{"remarks" => "Late"},
+               draft_only: true
+             ) == {:error, :not_draft}
+
+      stored = Repo.get!(Quotation, quotation.id)
+      assert stored.revision == quotation.revision
+      assert stored.remarks in [nil, ""]
+    end
+
     test "edits increment the revision and a stale acceptance is refused", %{scope: scope} do
       original = quotation_fixture(scope)
       {:ok, edited} = Quotations.update_quotation(scope, original, %{"remarks" => "New terms"})

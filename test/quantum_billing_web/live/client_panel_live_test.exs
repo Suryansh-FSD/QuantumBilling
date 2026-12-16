@@ -48,6 +48,14 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
       end
     end
 
+    test "a name of only spaces shows the draft row as Untitled", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/clients/new")
+
+      change_form(view, valid_params(%{"name" => "   "}))
+
+      assert has_element?(view, "#clients-draft", "Untitled")
+    end
+
     test "Create on the list opens it without leaving the page", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/clients")
       refute has_element?(view, "#client-panel")

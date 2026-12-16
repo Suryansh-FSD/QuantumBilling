@@ -180,6 +180,17 @@ defmodule QuantumBillingWeb.HsnSuggestionsLiveTest do
       refute has_element?(view, "#invoice-hsn-row-0")
     end
 
+    test "an older panel's timer leaves a newer note alone", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+      type(view, %{"0" => line("Office chair")}, 0, "description")
+      view |> element(option(0, "9401")) |> render_click()
+
+      send(view.pid, {:clear_hsn_notice, {"0", make_ref()}})
+      _ = render(view)
+      assert has_element?(view, "#invoice-hsn-note-0", "please verify")
+    end
+
     test "editing the code by hand removes the Suggested tag", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/invoices/new")
 

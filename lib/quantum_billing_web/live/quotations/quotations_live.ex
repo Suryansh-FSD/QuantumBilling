@@ -216,16 +216,18 @@ defmodule QuantumBillingWeb.QuotationsLive do
 
   # The HSN "please verify" note times out in the LiveView process; the form
   # that shows it is the panel's component.
-  def handle_info({:clear_hsn_notice, index}, socket) do
-    send_update(QuotationFormComponent, id: "quotation-panel-form", clear_hsn_notice: index)
+  def handle_info({:clear_hsn_notice, note}, socket) do
+    send_update(QuotationFormComponent, id: "quotation-panel-form", clear_hsn_notice: note)
     {:noreply, socket}
   end
 
-  # The design goes along, or the save would switch it to the default.
+  # The design goes along, or the save would switch it to the default. Draft-only
+  # under the write lock: one sent since the re-read gets no Sent revision.
   defp save_cell(socket, quotation, field, attrs, fields) do
     attrs = Map.put(attrs, "template_id", quotation.template_id)
+    scope = socket.assigns.current_scope
 
-    case Quotations.update_quotation(socket.assigns.current_scope, quotation, attrs) do
+    case Quotations.update_quotation(scope, quotation, attrs, draft_only: true) do
       {:ok, _quotation} ->
         {:noreply, socket |> close_cell() |> load_page()}
 

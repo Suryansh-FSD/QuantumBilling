@@ -187,7 +187,11 @@ defmodule QuantumBillingWeb.ClientsLive do
          %Client{} = client <- Clients.get_client(id) do
       attrs = params |> Map.get("cell", %{}) |> cell_attrs(fields)
 
-      if Clients.change_client(client, attrs).changes == %{} do
+      changeset = Clients.change_client(client, attrs)
+
+      # Unchanged closes only when valid: a cleared required field drops out of
+      # `changes` but keeps its error, which the editor must show.
+      if changeset.changes == %{} and changeset.valid? do
         {:noreply, close_cell(socket)}
       else
         case Clients.update_client(client, attrs) do
@@ -779,6 +783,7 @@ defmodule QuantumBillingWeb.ClientsLive do
     |> Enum.join(", ")
   end
 
-  defp blank?(value), do: value in [nil, ""]
+  # Whitespace alone is blank too: a name of spaces shows as "Untitled".
+  defp blank?(value), do: value == nil or String.trim(to_string(value)) == ""
   defp blank_to(value, default), do: if(blank?(value), do: default, else: value)
 end

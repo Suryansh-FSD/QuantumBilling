@@ -225,7 +225,10 @@ defmodule QuantumBillingWeb.InvoicesLive do
   def handle_event("edit_cell", %{"id" => id, "field" => field}, socket) do
     with fields when is_list(fields) <- cell_fields(field),
          %Invoice{status: "Draft"} = invoice <- Invoices.get_invoice(id) do
-      {:noreply, open_cell(socket, invoice, field, Invoices.change_invoice(invoice), fields)}
+      {:noreply,
+       socket
+       |> open_cell(invoice, field, Invoices.change_invoice(invoice), fields)
+       |> assign(:cell_base, cell_values(invoice, fields))}
     else
       _refused -> {:noreply, close_cell(socket)}
     end
@@ -234,22 +237,24 @@ defmodule QuantumBillingWeb.InvoicesLive do
   def handle_event("save_cell", %{"record_id" => id, "field" => field} = params, socket) do
     with fields when is_list(fields) <- cell_fields(field),
          %Invoice{status: "Draft"} = invoice <- Invoices.get_invoice(id) do
-      attrs = params |> Map.get("cell", %{}) |> cell_attrs(fields) |> follow_terms(invoice)
+      # Compared with what the editor opened with, not with what is stored now.
+      base = cell_base(socket, invoice, field, fields)
+      attrs = params |> Map.get("cell", %{}) |> cell_attrs(fields) |> follow_terms(base, invoice)
 
-      if unchanged?(invoice, attrs) do
-        {:noreply, close_cell(socket)}
-      else
-        # The design goes along, or the save would switch it to the default.
-        case Invoices.update_invoice(invoice, Map.put(attrs, "template_id", invoice.template_id)) do
-          {:ok, _invoice} ->
-            {:noreply, socket |> close_cell() |> load_page()}
+      cond do
+        unchanged?(base, attrs) ->
+          {:noreply, close_cell(socket)}
 
-          {:error, changeset} ->
-            {:noreply, open_cell(socket, invoice, field, changeset, fields)}
-        end
+        # Another session changed the cell since it opened: writing now would
+        # put back the value this editor started from.
+        base != cell_values(invoice, fields) ->
+          {:noreply, cell_not_saved(socket, "This invoice changed while you were editing it.")}
+
+        true ->
+          save_cell(socket, invoice, field, fields, attrs)
       end
     else
-      _refused -> {:noreply, close_cell(socket)}
+      _refused -> {:noreply, cell_not_saved(socket, "This invoice is no longer a draft.")}
     end
   end
 
@@ -304,8 +309,8 @@ defmodule QuantumBillingWeb.InvoicesLive do
 
   # The HSN "please verify" note times out in the LiveView process; the form
   # that shows it is the panel's component.
-  def handle_info({:clear_hsn_notice, index}, socket) do
-    send_update(InvoiceFormComponent, id: "invoice-panel-form", clear_hsn_notice: index)
+  def handle_info({:clear_hsn_notice, note}, socket) do
+    send_update(InvoiceFormComponent, id: "invoice-panel-form", clear_hsn_notice: note)
     {:noreply, socket}
   end
 
@@ -416,8 +421,12 @@ defmodule QuantumBillingWeb.InvoicesLive do
           }
         />
         <div :if={not @empty? or @live_action == :new}>
-          <div class={@column_definitions != [] && "overflow-x-auto"}>
-            <table class={["table table-fixed", @column_definitions != [] && "min-w-[64rem]"]}>
+          <%!-- Wider than a phone: it scrolls sideways inside the card, the pages below stay put. --%>
+          <div class="overflow-x-auto">
+            <table class={[
+              "table table-fixed",
+              if(@column_definitions != [], do: "min-w-[64rem]", else: "min-w-[60rem]")
+            ]}>
               <thead>
                 <tr class={table_head_class()}>
                   <th class="w-14 text-center">S.No</th>
@@ -599,6 +608,31 @@ defmodule QuantumBillingWeb.InvoicesLive do
     """
   end
 
+  # Draft-only under the row lock: issued or binned since the re-read is refused.
+  defp save_cell(socket, invoice, field, fields, attrs) do
+    # The design goes along, or the save would switch it to the default.
+    attrs = Map.put(attrs, "template_id", invoice.template_id)
+
+    case Invoices.update_invoice(invoice, attrs, draft_only: true) do
+      {:ok, _invoice} ->
+        {:noreply, socket |> close_cell() |> load_page()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply, open_cell(socket, invoice, field, changeset, fields)}
+
+      {:error, _not_draft_or_binned} ->
+        {:noreply, cell_not_saved(socket, "This invoice is no longer a draft.")}
+    end
+  end
+
+  # The row reloads, so it no longer offers an edit that can't be made.
+  defp cell_not_saved(socket, reason) do
+    socket
+    |> put_flash(:error, "Not saved. " <> reason <> " Review it and try again.")
+    |> close_cell()
+    |> load_page()
+  end
+
   # The inputs each cell may change. Anything else is refused.
   defp cell_fields("due"), do: ~w(due_date payment_terms)
   defp cell_fields(_field), do: nil
@@ -607,22 +641,32 @@ defmodule QuantumBillingWeb.InvoicesLive do
   defp cell_attrs(_params, _fields), do: %{}
 
   # Picking new terms moves the due date with them, unless it was changed too.
-  defp follow_terms(%{"payment_terms" => term, "due_date" => due} = attrs, invoice)
+  defp follow_terms(%{"payment_terms" => term, "due_date" => due} = attrs, base, invoice)
        when is_binary(term) do
     due_date =
-      (term != invoice.payment_terms and due == to_string(invoice.due_date)) &&
+      (term != base["payment_terms"] and due == base["due_date"]) &&
         Invoice.due_date_for(invoice.invoice_date, term)
 
     if due_date, do: Map.put(attrs, "due_date", Date.to_iso8601(due_date)), else: attrs
   end
 
-  defp follow_terms(attrs, _invoice), do: attrs
+  defp follow_terms(attrs, _base, _invoice), do: attrs
 
-  defp unchanged?(invoice, attrs) do
-    Enum.all?(attrs, fn {key, value} ->
-      to_string(Map.get(invoice, String.to_existing_atom(key))) == to_string(value)
-    end)
+  defp unchanged?(base, attrs) do
+    Enum.all?(attrs, fn {key, value} -> Map.get(base, key) == to_string(value) end)
   end
+
+  defp cell_values(invoice, fields) do
+    Map.new(fields, fn key -> {key, to_string(Map.get(invoice, String.to_existing_atom(key)))} end)
+  end
+
+  # The values this cell's editor opened with; a save with no editor open (a
+  # forged event) starts from what is stored.
+  defp cell_base(%{assigns: %{editing_cell: {id, field}, cell_base: base}}, %{id: id}, field, _f)
+       when is_map(base),
+       do: base
+
+  defp cell_base(_socket, invoice, _field, fields), do: cell_values(invoice, fields)
 
   defp open_cell(socket, invoice, field, changeset, fields) do
     assign(socket,
@@ -632,7 +676,8 @@ defmodule QuantumBillingWeb.InvoicesLive do
     )
   end
 
-  defp close_cell(socket), do: assign(socket, editing_cell: nil, cell_form: nil, cell_errors: [])
+  defp close_cell(socket),
+    do: assign(socket, editing_cell: nil, cell_form: nil, cell_errors: [], cell_base: nil)
 
   defp open_form({id, field}, form, id, field), do: form
   defp open_form(_editing, _form, _id, _field), do: nil

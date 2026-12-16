@@ -343,7 +343,7 @@ defmodule QuantumBillingWeb.ComplianceReminderOptionsTest do
         assert has_element?(view, "#{row} div > span##{id}.ring-1", text)
       end
 
-      assert has_element?(view, "#{row} div > span", "Manual")
+      assert has_element?(view, "#{row} div > span[title='Added manually']", "Manual")
       assert has_element?(view, "#{row} div > span", "Reminder")
       assert has_element?(view, "#{row} div > span", "09:30 AM")
       assert has_element?(view, "#{row} div > span[title='Also by email']", "Email")

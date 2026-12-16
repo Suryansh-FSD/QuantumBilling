@@ -38,8 +38,8 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
   alias QuantumBillingWeb.HsnSuggestions
 
   @impl true
-  def update(%{clear_hsn_notice: index}, socket),
-    do: {:ok, HsnSuggestions.clear_notice(socket, index)}
+  def update(%{clear_hsn_notice: note}, socket),
+    do: {:ok, HsnSuggestions.clear_notice(socket, note)}
 
   def update(%{quotation: quotation} = assigns, socket) do
     socket =
@@ -163,7 +163,14 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
     params = DocumentForm.pan_from_gstin(params)
     existing = socket.assigns.quotation
 
-    case write(socket, params) do
+    # Leaving the field for the footer button may have autosaved this already:
+    # writing the same values again would only add a revision and a webhook.
+    result =
+      if saved_draft_unchanged?(socket, params),
+        do: {:ok, existing},
+        else: write(socket, params)
+
+    case result do
       {:ok, quotation} ->
         outcome = if existing.id, do: :saved, else: :created
         {:noreply, saved(socket, quotation, outcome, after_save(event))}
@@ -179,12 +186,23 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
   defp after_save(%{"after" => "close"}), do: :close
   defp after_save(_event), do: :open
 
-  defp write(socket, params) do
+  defp saved_draft_unchanged?(
+         %{assigns: %{quotation: %Quotation{id: id} = quotation}} = socket,
+         params
+       )
+       when id != nil do
+    changeset = preview_changeset(socket, params)
+    autosaves?(quotation) and changeset.valid? and changeset.changes == %{}
+  end
+
+  defp saved_draft_unchanged?(_socket, _params), do: false
+
+  defp write(socket, params, opts \\ []) do
     scope = socket.assigns.current_scope
 
     case socket.assigns.quotation do
       %Quotation{id: nil} -> Quotations.create_quotation(scope, params)
-      quotation -> Quotations.update_quotation(scope, quotation, params)
+      quotation -> Quotations.update_quotation(scope, quotation, params, opts)
     end
   end
 
@@ -209,12 +227,17 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
       true ->
         event = if quotation.id, do: :updated, else: :created
 
-        case write(socket, form.params) do
+        # Draft-only under the write lock: a quotation sent elsewhere since it
+        # opened never gets a Sent revision without Save being pressed.
+        case write(socket, form.params, draft_only: true) do
           {:ok, saved} ->
             written(socket, saved, event)
 
           {:error, %Ecto.Changeset{} = cs} ->
             socket |> assign(:status, :invalid) |> assign_form(cs)
+
+          {:error, :not_draft} ->
+            no_longer_draft(socket)
 
           {:error, reason} ->
             refused(socket, reason)
@@ -258,6 +281,19 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
     |> push_navigate(to: ~p"/quotations/#{quotation}")
   end
 
+  # Sent from another session while open: what was typed stays, unsaved, and
+  # autosave stops (the quotation now reads as Sent); Save still makes the
+  # revision on purpose.
+  defp no_longer_draft(socket) do
+    case Quotations.get_quotation(socket.assigns.quotation.id) do
+      nil ->
+        refused(socket, :not_found)
+
+      current ->
+        socket |> assign(:quotation, current) |> assign(:status, :not_draft)
+    end
+  end
+
   # Someone else changed or locked it: show the quotation as it now stands.
   defp refused(socket, :stale_revision) do
     socket
@@ -287,15 +323,14 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
   defp notify(message), do: send(self(), {__MODULE__, message})
 
   # The form as typed, validated for the live summary; nothing is saved.
-  defp preview(socket, params) do
+  defp preview(socket, params), do: assign_form(socket, preview_changeset(socket, params))
+
+  defp preview_changeset(socket, params) do
     %{quotation: quotation, organization: organization} = socket.assigns
 
-    changeset =
-      quotation
-      |> Quotations.change_quotation(params, Quotations.preview_trusted(organization, quotation))
-      |> Map.put(:action, :validate)
-
-    assign_form(socket, changeset)
+    quotation
+    |> Quotations.change_quotation(params, Quotations.preview_trusted(organization, quotation))
+    |> Map.put(:action, :validate)
   end
 
   defp assign_form(socket, %Ecto.Changeset{} = changeset) do
@@ -496,9 +531,15 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
         // Leaving a field saves the quotation. LiveView sends the field's own
         // change first (a debounced input flushes on blur), so the save sees it.
         // The server skips it when nothing changed, or for a Sent quotation.
+        // Focus going to one of this form's own submit buttons (the footer's,
+        // outside the form) skips it: the submit saves instead.
         export default {
           mounted() {
-            this.el.addEventListener("focusout", () => this.pushEventTo(this.el, "autosave", {}))
+            this.el.addEventListener("focusout", (e) => {
+              const to = e.relatedTarget
+              if (to && to.type === "submit" && to.form === this.el) return
+              this.pushEventTo(this.el, "autosave", {})
+            })
           }
         }
       </script>
@@ -509,6 +550,10 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
   defp status(:error, _autosaves?), do: {:error, "Please fix the highlighted fields."}
   defp status(:invalid, _autosaves?), do: {:error, "Fix the highlighted fields to save"}
   defp status(:failed, _autosaves?), do: {:error, "Could not save. Try again."}
+
+  defp status(:not_draft, _autosaves?),
+    do: {:error, "Not saved — it was sent elsewhere. Save to keep your edits as a new revision."}
+
   defp status(:saved, false), do: {:muted, "Sent — each save makes a new revision"}
   defp status(:draft, _autosaves?), do: {:muted, "Not saved yet"}
   defp status(:saved, true), do: {:ok, "Saved"}

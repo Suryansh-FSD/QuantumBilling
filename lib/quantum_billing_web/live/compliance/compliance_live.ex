@@ -590,7 +590,7 @@ defmodule QuantumBillingWeb.ComplianceLive do
 
                     <%!-- One chip per fact, each kind in its own colour. --%>
                     <div :if={row[:task]} class="mt-1 flex flex-wrap items-center gap-1">
-                      <.task_chip tone="blue" icon="hero-hand-raised" title="Added by you">
+                      <.task_chip tone="blue" icon="hero-hand-raised" title="Added manually">
                         Manual
                       </.task_chip>
                       <.task_chip

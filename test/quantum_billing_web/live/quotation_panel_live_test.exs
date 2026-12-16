@@ -119,6 +119,38 @@ defmodule QuantumBillingWeb.QuotationPanelLiveTest do
     assert Quotations.get_quotation(sent.id).remarks == "Now"
   end
 
+  test "autosave stops once the quotation is sent elsewhere", %{conn: conn, scope: scope} do
+    quotation = quotation_fixture(scope)
+    {:ok, view, _html} = live(conn, ~p"/quotations/#{quotation}/edit")
+
+    {:ok, _sent} = Quotations.mark_sent(scope, quotation)
+
+    change(view, quotation_params(%{"remarks" => "Typed after sending"}))
+    leave_field(view)
+
+    assert has_element?(view, ~s(#quotation-save-status[data-status="not_draft"]))
+    stored = Quotations.get_quotation(quotation.id)
+    assert stored.revision == quotation.revision
+    assert stored.remarks in [nil, ""]
+  end
+
+  test "Done right after an autosave makes no second revision", %{conn: conn, scope: scope} do
+    quotation = quotation_fixture(scope)
+    {:ok, view, _html} = live(conn, ~p"/quotations/#{quotation}/edit")
+    params = quotation_params(%{"remarks" => "Delivery in two weeks"})
+
+    change(view, params)
+    leave_field(view)
+    assert Quotations.get_quotation(quotation.id).revision == quotation.revision + 1
+
+    view
+    |> element("#quotation-form")
+    |> render_submit(%{"quotation" => params, "after" => "close"})
+
+    assert_patch(view, ~p"/quotations")
+    assert Quotations.get_quotation(quotation.id).revision == quotation.revision + 1
+  end
+
   test "Done saves and closes the panel", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/quotations/new")
 
