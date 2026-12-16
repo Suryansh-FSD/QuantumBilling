@@ -180,10 +180,10 @@ flowchart LR
 
 ## Demo
 
-A one-minute tour: GST invoices, e-way bills, HSN search, GST deadlines and the dashboard.
+A short tour: the dashboard, GST invoices, the invoice designer, e-way bills, HSN search, GST deadlines, clients and recurring billing.
 
 <p>
-  <img src="docs/assets/Video/QuantumBilling_Promo_720x405.gif" alt="QuantumBilling in one minute: GST invoices, e-way bills, HSN search, GST deadlines and the dashboard" width="100%">
+  <img src="docs/assets/Video/QuantumBilling_Tour_1280x720.gif" alt="QuantumBilling tour: the dashboard, the invoice list and its side-panel editor, a GST invoice with its IRN and e-way bill, the invoice designer, e-way bills, HSN search, GST deadlines, clients, recurring billing and the dark theme" width="100%">
 </p>
 
 ## Screenshots
