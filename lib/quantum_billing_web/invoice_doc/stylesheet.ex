@@ -15,7 +15,9 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
 
   Options:
 
-    * `:mode` - `:screen` (default) or `:print`, which adds the paper rules and `@page`
+    * `:mode` - `:screen` (default); `:print`, which adds the paper rules and
+      `@page`; or `:pdf`, for the server PDF, which sets its own `@page` and
+      takes only the letterhead's edge-to-edge print rules
     * `:fonts` - where the bundled fonts (Inter, and a bilingual document's
       Arabic) load from: `:url` (default, the app's `/fonts`) or `:inline`, a
       `data:` URI for the PDF renderer, which has no network
@@ -388,14 +390,17 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
   defp aspect(%{size: "Letter"}), do: "8.5 / 11"
   defp aspect(_a4), do: "210 / 297"
 
-  # A letterhead prints edge to edge: the sheet takes the page margin as its own padding.
-  defp letterhead_print(:print, %{background: "/" <> _} = page) do
+  # A letterhead prints edge to edge: the sheet takes the page margin as its own
+  # padding. Border-box, so that padding sits inside the one-page height instead
+  # of pushing the sheet (and the letterhead's foot) onto a second page.
+  defp letterhead_print(mode, %{background: "/" <> _} = page) when mode in [:print, :pdf] do
     margin = page.margin
 
     """
     @media print {
       body { padding: 0; }
       .qb-doc--sheet.qb-doc--letterhead {
+        box-sizing: border-box;
         max-width: none;
         min-height: 100vh;
         aspect-ratio: auto;

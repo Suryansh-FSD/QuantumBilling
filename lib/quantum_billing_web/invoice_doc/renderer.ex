@@ -27,7 +27,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.Renderer do
   alias QuantumBillingWeb.InvoiceDoc.Document
 
   attr :doc, Document, required: true
-  attr :mode, :atom, default: :screen, values: [:screen, :print]
+  attr :mode, :atom, default: :screen, values: [:screen, :print, :pdf]
 
   attr :fonts, :atom,
     default: :url,

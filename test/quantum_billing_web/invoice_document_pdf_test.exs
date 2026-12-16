@@ -3,6 +3,7 @@ defmodule QuantumBillingWeb.InvoiceDocumentPdfTest do
 
   import ExUnit.CaptureLog
 
+  alias QuantumBilling.DesignAssets
   alias QuantumBilling.Invoices.Invoice
   alias QuantumBilling.Settings
   alias QuantumBillingWeb.InvoiceDoc.PDF
@@ -82,6 +83,47 @@ defmodule QuantumBillingWeb.InvoiceDocumentPdfTest do
 
       assert html =~ "@page { size: A4; margin: 14mm; }"
       refute html =~ "color: red"
+    end
+
+    # The page has no margin, so the letterhead reaches the paper's edge; the
+    # sheet keeps the design's margin as its own padding.
+    test "runs a letterhead to the paper's edge" do
+      # Stored as the app stores an upload, so the path is one it would serve.
+      source =
+        Path.join(System.tmp_dir!(), "letterhead-#{System.unique_integer([:positive])}.png")
+
+      File.write!(source, @png <> :crypto.strong_rand_bytes(8))
+      {:ok, path} = QuantumBilling.Uploads.store(source, "image/png")
+      File.rm(source)
+      remove_upload_on_exit(path)
+
+      :ok = DesignAssets.record(path, "background")
+      letterhead = fn doc -> %{doc | page: %{doc.page | background: path, margin: "18mm"}} end
+
+      html = InvoicePdfGenerator.generate_html(invoice(), adapt: letterhead)
+
+      assert html =~ "@page { size: A4; margin: 0; }"
+      assert html =~ "padding: calc(18mm + 0mm) 18mm calc(18mm + 0mm);"
+
+      assert html
+             |> LazyHTML.from_document()
+             |> LazyHTML.query(".qb-doc--letterhead")
+             |> Enum.count() == 1
+    end
+
+    # A letterhead whose image is gone is no letterhead: the margin stays.
+    test "keeps the page margin when the letterhead image is missing" do
+      missing = "/uploads/missing-#{System.unique_integer([:positive])}.png"
+      letterhead = fn doc -> %{doc | page: %{doc.page | background: missing}} end
+
+      html = InvoicePdfGenerator.generate_html(invoice(), adapt: letterhead)
+
+      assert html =~ "@page { size: A4; margin: 14mm; }"
+
+      assert html
+             |> LazyHTML.from_document()
+             |> LazyHTML.query(".qb-doc--letterhead")
+             |> Enum.empty?()
     end
 
     test "leaves the print button out of a document meant for attaching" do

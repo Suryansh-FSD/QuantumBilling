@@ -87,6 +87,25 @@ defmodule QuantumBillingWeb.InvoiceDoc.StylesheetTest do
     assert css(%{"table-header" => "tinted"}) =~ "color-mix(in srgb, var(--qb-accent) 10%, #fff)"
   end
 
+  # The server PDF sets its own @page; it takes only the letterhead's
+  # edge-to-edge rules, with the design's margin moved inside the sheet.
+  test "pdf mode carries the letterhead rules but no @page" do
+    page =
+      Layout.default_page()
+      |> Layout.cast_page(%{"margin" => "18mm"})
+      |> Map.put(:background, "/uploads/letterhead.png")
+
+    css = Stylesheet.css(%Document{page: page}, mode: :pdf)
+
+    assert css =~ "padding: calc(18mm + 0mm) 18mm calc(18mm + 0mm);"
+    assert css =~ ~r/letterhead \{\s*box-sizing: border-box;/
+    refute css =~ "@page"
+
+    # No letterhead, no edge-to-edge rules.
+    refute Stylesheet.css(%Document{page: %{page | background: ""}}, mode: :pdf) =~
+             "min-height: 100vh"
+  end
+
   test "the paper sizes reach @page when printing" do
     assert css(%{"size" => "A5"}, mode: :print) =~ "@page { size: A5;"
     assert css(%{"size" => "Legal"}, mode: :print) =~ "@page { size: Legal;"

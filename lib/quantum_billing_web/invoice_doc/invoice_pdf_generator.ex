@@ -113,6 +113,20 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
 
   defp page_margin(_doc), do: "14mm"
 
+  # A letterhead runs to the paper's edge, so the page has no margin and the
+  # sheet pads itself by the design's margin instead (Stylesheet's `:pdf` mode).
+  # Only when the image resolved: without it the sheet is not a letterhead and
+  # keeps the page margin.
+  defp pdf_margin(doc, extras) do
+    if letterhead?(doc, extras), do: "0", else: page_margin(doc)
+  end
+
+  defp letterhead?(%{page: %{background: "/" <> _ = path}}, %{images: images})
+       when is_map(images),
+       do: Map.get(images, path) != nil
+
+  defp letterhead?(_doc, _extras), do: false
+
   def render("document.html", assigns) do
     ~H"""
     <!DOCTYPE html>
@@ -122,14 +136,14 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{@invoice.invoice_number}</title>
         <style>
-          @page { size: <%= paper_size(@doc) %>; margin: <%= page_margin(@doc) %>; }
+          @page { size: <%= paper_size(@doc) %>; margin: <%= pdf_margin(@doc, @extras) %>; }
           body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #000000; }
           @media print {
             body { padding: 0; }
             .no-print { display: none !important; }
           }
         </style>
-        <Renderer.stylesheet doc={@doc} fonts={:inline} />
+        <Renderer.stylesheet doc={@doc} mode={:pdf} fonts={:inline} />
       </head>
       <body>
         <div :if={@print_button} class="no-print" style="margin-bottom: 16px; text-align: right;">
