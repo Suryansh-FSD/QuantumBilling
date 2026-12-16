@@ -431,7 +431,8 @@ defmodule QuantumBillingWeb.QuotationShowLive do
       <div id="quotation-sheet-desk" class="rounded-box bg-base-200 p-3 sm:p-8">
         <div
           id="quotation-document"
-          class="mx-auto aspect-[210/297] w-full max-w-[210mm] bg-white p-4 text-black shadow-xl ring-1 ring-black/5 sm:p-[12mm]"
+          class="mx-auto w-full bg-white p-4 text-black shadow-xl ring-1 ring-black/5 sm:p-[12mm]"
+          style={Renderer.paper_style(@doc.page)}
         >
           <Renderer.stylesheet doc={@doc} />
           <Renderer.document

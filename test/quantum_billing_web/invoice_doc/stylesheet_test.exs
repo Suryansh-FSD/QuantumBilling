@@ -106,6 +106,38 @@ defmodule QuantumBillingWeb.InvoiceDoc.StylesheetTest do
              "min-height: 100vh"
   end
 
+  # A letterhead invoice that runs onto a second page keeps the margin there too.
+  test "a letterhead sheet repeats its padding on every printed page" do
+    page = Map.put(Layout.default_page(), :background, "/uploads/letterhead.png")
+
+    for mode <- [:print, :pdf] do
+      assert Stylesheet.css(%Document{page: page}, mode: mode) =~ "box-decoration-break: clone;"
+    end
+  end
+
+  test "a letterhead sheet takes its own paper's proportions on screen" do
+    for {size, ratio} <- [
+          {"A4", "210 / 297"},
+          {"Letter", "8.5 / 11"},
+          {"Legal", "8.5 / 14"},
+          {"A5", "148 / 210"}
+        ] do
+      page =
+        Layout.default_page()
+        |> Layout.cast_page(%{"size" => size})
+        |> Map.put(:background, "/uploads/letterhead.png")
+
+      assert Stylesheet.css(%Document{page: page}) =~ "aspect-ratio: #{ratio};"
+    end
+  end
+
+  test "the thumbnail frame follows the paper" do
+    assert Stylesheet.paper_frame_percent(%{size: "A4"}) == 141.4
+    assert Stylesheet.paper_frame_percent(%{size: "Letter"}) == 129.4
+    assert Stylesheet.paper_frame_percent(%{size: "Legal"}) == 164.7
+    assert Stylesheet.paper_frame_percent(%{size: "A5"}) == 141.9
+  end
+
   test "the paper sizes reach @page when printing" do
     assert css(%{"size" => "A5"}, mode: :print) =~ "@page { size: A5;"
     assert css(%{"size" => "Legal"}, mode: :print) =~ "@page { size: Legal;"

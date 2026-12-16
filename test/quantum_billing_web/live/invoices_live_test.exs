@@ -186,6 +186,18 @@ defmodule QuantumBillingWeb.InvoicesLiveTest do
       assert has_element?(view, "#invoice-#{invoice.id}")
     end
 
+    # The dashboard's Paid legend row links here.
+    test "a Paid status in the URL shows only paid invoices", %{conn: conn} do
+      paid = create_invoice(%{"client_name" => "Paid Co"})
+      draft = create_invoice(%{"client_name" => "Draft Co"})
+      paid |> Ecto.Changeset.change(status: "Paid") |> QuantumBilling.Repo.update!()
+
+      {:ok, view, _html} = live(conn, ~p"/invoices?status=Paid")
+
+      assert has_element?(view, "#invoice-#{paid.id}")
+      refute has_element?(view, "#invoice-#{draft.id}")
+    end
+
     # An unknown status falls back rather than emptying the table.
     test "an unknown status in the URL falls back rather than emptying the list", %{conn: conn} do
       invoice = create_invoice()

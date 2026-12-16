@@ -48,6 +48,24 @@ defmodule QuantumBillingWeb.ClientPanelLiveTest do
       end
     end
 
+    # Each section's toggle tells assistive tech whether it is open and what it
+    # opens, including the one that starts closed.
+    test "section toggles carry aria-expanded and aria-controls", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/clients/new")
+
+      assert has_element?(
+               view,
+               ~s(#client-section-general-toggle[aria-expanded="true"][aria-controls="client-section-general-body"])
+             )
+
+      assert has_element?(view, "#client-section-general-body")
+
+      assert has_element?(
+               view,
+               ~s(#client-section-terms-toggle[aria-expanded="false"][aria-controls="client-section-terms-body"])
+             )
+    end
+
     test "a name of only spaces shows the draft row as Untitled", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/clients/new")
 

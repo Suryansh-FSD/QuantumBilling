@@ -318,7 +318,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
     .qb-doc-frame {
       position: relative;
       width: 100%;
-      padding-bottom: 141.4%;
+      padding-bottom: 141.4%; /* A4; the thumbnail sets its own paper's. */
       overflow: hidden;
     }
     .qb-doc-frame > .qb-doc-scale { position: absolute; top: 0; left: 0; }
@@ -387,8 +387,30 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
   defp space(value) when value in ~w(0mm 20mm 35mm 50mm), do: value
   defp space(_value), do: "0mm"
 
-  defp aspect(%{size: "Letter"}), do: "8.5 / 11"
-  defp aspect(_a4), do: "210 / 297"
+  defp aspect(page) do
+    {width, height} = paper_ratio(page)
+    "#{width} / #{height}"
+  end
+
+  @doc """
+  The paper's width and height, in its own unit (inches for Letter and Legal,
+  millimetres otherwise), for aspect ratios. Unknown sizes are A4.
+  """
+  def paper_ratio(%{size: "Letter"}), do: {8.5, 11}
+  def paper_ratio(%{size: "Legal"}), do: {8.5, 14}
+  def paper_ratio(%{size: "A5"}), do: {148, 210}
+  def paper_ratio(_a4), do: {210, 297}
+
+  @doc "The paper's width as a CSS length."
+  def paper_width(%{size: size}) when size in ["Letter", "Legal"], do: "8.5in"
+  def paper_width(%{size: "A5"}), do: "148mm"
+  def paper_width(_a4), do: "210mm"
+
+  @doc "Height over width as a percentage, for a padding-bottom aspect frame."
+  def paper_frame_percent(page) do
+    {width, height} = paper_ratio(page)
+    Float.round(height / width * 100, 1)
+  end
 
   # A letterhead prints edge to edge: the sheet takes the page margin as its own
   # padding. Border-box, so that padding sits inside the one-page height instead
@@ -405,6 +427,9 @@ defmodule QuantumBillingWeb.InvoiceDoc.Stylesheet do
         min-height: 100vh;
         aspect-ratio: auto;
         padding: calc(#{margin} + #{space(page.space_top)}) #{margin} calc(#{margin} + #{space(page.space_bottom)});
+        /* A sheet that runs past one page keeps the margin on every page. */
+        -webkit-box-decoration-break: clone;
+        box-decoration-break: clone;
       }
     }
     """

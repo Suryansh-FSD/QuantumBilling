@@ -663,6 +663,14 @@ defmodule QuantumBilling.InvoicesTest do
       assert {:ok, %{currency: "INR"}} = Invoices.create_invoice(attrs())
     end
 
+    test "status_totals/0 counts per status and sums each currency apart" do
+      {:ok, rupees} = Invoices.create_invoice(attrs(%{"currency" => "INR"}))
+      {:ok, dollars} = Invoices.create_invoice(attrs(%{"currency" => "USD"}))
+
+      assert %{"Draft" => %{count: 2, amounts: amounts}} = Invoices.status_totals()
+      assert amounts == %{"INR" => rupees.grand_total, "USD" => dollars.grand_total}
+    end
+
     test "an unsupported currency is refused" do
       assert {:error, changeset} = Invoices.create_invoice(attrs(%{"currency" => "XYZ"}))
       assert %{currency: ["is not a supported currency"]} = errors_on(changeset)

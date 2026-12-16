@@ -75,6 +75,47 @@ defmodule QuantumBillingWeb.DashboardLiveTest do
     assert has_element?(view, ~s(#{donut} a[href="/invoices?status=Draft"]), "Draft")
   end
 
+  test "the Paid legend row opens the invoice list filtered to paid invoices", %{conn: conn} do
+    paid = insert_invoice(%{status: "Paid"})
+    draft = insert_invoice(%{status: "Draft"})
+
+    {:ok, view, _html} = live(conn, ~p"/dashboard")
+
+    {:ok, list, _html} =
+      view
+      |> element(~s(#dashboard-status-donut a[href="/invoices?status=Paid"]))
+      |> render_click()
+      |> follow_redirect(conn, ~p"/invoices?status=Paid")
+
+    assert has_element?(list, "#invoice-#{paid.id}")
+    refute has_element?(list, "#invoice-#{draft.id}")
+  end
+
+  test "status amounts show in the one currency every invoice bills in", %{conn: conn} do
+    insert_invoice(%{status: "Draft", currency: "USD", grand_total: 50_000})
+    insert_invoice(%{status: "Paid", currency: "USD", grand_total: 20_000})
+
+    {:ok, view, _html} = live(conn, ~p"/dashboard")
+
+    donut = view |> element("#dashboard-status-donut") |> render()
+    assert donut =~ QuantumBillingWeb.Format.money(70_000, "USD")
+    assert donut =~ QuantumBillingWeb.Format.money(20_000, "USD")
+  end
+
+  test "status amounts are left out rather than added across currencies", %{conn: conn} do
+    insert_invoice(%{status: "Draft", currency: "INR", grand_total: 1_180_000})
+    insert_invoice(%{status: "Draft", currency: "USD", grand_total: 50_000})
+
+    {:ok, view, _html} = live(conn, ~p"/dashboard")
+
+    donut = view |> element("#dashboard-status-donut") |> render()
+    # Both invoices are still counted.
+    assert view |> element("#dashboard-status-donut [data-centre=''] span", "2") |> has_element?()
+    refute donut =~ QuantumBillingWeb.Format.money(1_230_000, "INR")
+    refute donut =~ QuantumBillingWeb.Format.money(1_180_000, "INR")
+    refute donut =~ QuantumBillingWeb.Format.money(50_000, "USD")
+  end
+
   test "summarises this year's tax and ranks its clients", %{conn: conn} do
     insert_invoice(%{client_name: "Acme Corp"})
     insert_invoice(%{client_name: "Beta Ltd", taxable_value: 5_000_000})

@@ -529,7 +529,11 @@ defmodule QuantumBillingWeb.DashboardComponents do
           this.el.addEventListener("focusout", this.leave)
         },
         updated() {
-          this.show(this.active)
+          // A refresh can drop the hovered segment; fall back to the total
+          // rather than hide every centre.
+          const kept = this.active !== null &&
+            [...this.el.querySelectorAll("[data-centre]")].some((node) => node.dataset.centre === this.active)
+          this.show(kept ? this.active : null)
         },
         show(key) {
           this.active = key

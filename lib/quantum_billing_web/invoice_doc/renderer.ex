@@ -25,6 +25,7 @@ defmodule QuantumBillingWeb.InvoiceDoc.Renderer do
   alias QuantumBillingWeb.InvoiceDoc.ArabicLabels
   alias QuantumBillingWeb.InvoiceDoc.Block
   alias QuantumBillingWeb.InvoiceDoc.Document
+  alias QuantumBillingWeb.InvoiceDoc.Stylesheet
 
   attr :doc, Document, required: true
   attr :mode, :atom, default: :screen, values: [:screen, :print, :pdf]
@@ -155,6 +156,12 @@ defmodule QuantumBillingWeb.InvoiceDoc.Renderer do
 
   defp watermark(_page, _invoice), do: nil
 
+  @doc "Inline style giving an on-screen sheet its paper's width and proportions."
+  def paper_style(page) do
+    {width, height} = Stylesheet.paper_ratio(page)
+    "max-width: #{Stylesheet.paper_width(page)}; aspect-ratio: #{width} / #{height};"
+  end
+
   attr :doc, Document, required: true
   attr :invoice, Invoice, required: true
   attr :accent, :string, default: "#18181b"
@@ -165,7 +172,10 @@ defmodule QuantumBillingWeb.InvoiceDoc.Renderer do
   @doc "The same document scaled down, for previews and thumbnails."
   def thumbnail(assigns) do
     ~H"""
-    <div class="qb-doc-frame">
+    <div
+      class="qb-doc-frame"
+      style={"padding-bottom: #{Stylesheet.paper_frame_percent(@doc.page)}%"}
+    >
       <div class="qb-doc-scale" style={"transform: scale(#{@scale}); width: #{100 / @scale}%"}>
         <.document doc={@doc} invoice={@invoice} accent={@accent} logo={@logo} extras={@extras} />
       </div>

@@ -433,10 +433,10 @@ defmodule QuantumBillingWeb.ClientsLive do
         </.empty_state>
         <div :if={not @empty? or @live_action == :new}>
           <div class="overflow-x-auto">
-            <table class={[
-              "table table-fixed",
-              if(@column_definitions != [], do: "min-w-[76rem]", else: "min-w-[64rem]")
-            ]}>
+            <table
+              class="table table-fixed"
+              style={"min-width: #{table_min_width(@column_definitions)}rem"}
+            >
               <thead>
                 <tr class={table_head_class()}>
                   <th class="w-14 text-center">S.No</th>
@@ -786,4 +786,9 @@ defmodule QuantumBillingWeb.ClientsLive do
   # Whitespace alone is blank too: a name of spaces shows as "Untitled".
   defp blank?(value), do: value == nil or String.trim(to_string(value)) == ""
   defp blank_to(value, default), do: if(blank?(value), do: default, else: value)
+
+  # The fixed columns (S.No through Actions) come to 72.5rem; the Client Name
+  # column takes what's left, so the table keeps 14rem for it, and 9rem for
+  # each custom column.
+  defp table_min_width(column_definitions), do: 72.5 + 14 + 9 * length(column_definitions)
 end

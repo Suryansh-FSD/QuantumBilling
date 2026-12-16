@@ -34,7 +34,6 @@ defmodule QuantumBillingWeb.DashboardLive do
     totals = Invoices.totals()
     month = Invoices.month_totals(today)
     status_totals = Invoices.status_totals()
-    donut_segments = donut_segments(status_totals)
     chart_months = billed_months(Invoices.monthly_tax_split(6, today))
     obligations = Compliance.obligations(today)
     organization = Settings.get_organization()
@@ -42,6 +41,7 @@ defmodule QuantumBillingWeb.DashboardLive do
     year = Map.put(Reports.default_filters(Organization.vat?(organization)), :today, today)
     tax_rows = Reports.tax_rows(year)
     currency = Organization.currency_code(organization)
+    {donut_segments, donut_currency} = donut_segments(status_totals, currency)
 
     socket
     |> assign(:currency, currency)
@@ -54,6 +54,7 @@ defmodule QuantumBillingWeb.DashboardLive do
     |> assign(:chart_max, chart_max(chart_months))
     |> assign(:chart_axis, chart_axis(chart_max(chart_months), currency))
     |> assign(:donut_segments, donut_segments)
+    |> assign(:donut_currency, donut_currency)
     # The ring's own sum, so the centre and the legend always agree.
     |> assign(:donut_total, Enum.sum_by(donut_segments, & &1.value))
     |> assign(:tax_rows, tax_rows)
@@ -172,7 +173,7 @@ defmodule QuantumBillingWeb.DashboardLive do
             total={@donut_total}
             total_label="Invoices"
             palette={:color}
-            currency={@currency}
+            currency={@donut_currency}
             show_percent
           />
           <.empty_state
@@ -421,20 +422,35 @@ defmodule QuantumBillingWeb.DashboardLive do
     {"Cancelled", :faint}
   ]
 
-  defp donut_segments(status_totals) do
-    @donut_statuses
-    |> Enum.map(fn {status, tone} ->
-      %{count: count, amount: amount} = Map.get(status_totals, status, %{count: 0, amount: 0})
+  # Amounts show only when every invoice on the ring bills in one currency, and
+  # then in that currency; sums across currencies would mean nothing.
+  defp donut_segments(status_totals, org_currency) do
+    rows =
+      Enum.map(@donut_statuses, fn {status, tone} ->
+        {tone, status, Map.get(status_totals, status, %{count: 0, amounts: %{}})}
+      end)
 
-      %{
-        label: status,
-        value: count,
-        amount: amount,
-        tone: tone,
-        href: ~p"/invoices?#{[status: status]}"
-      }
-    end)
-    |> Enum.reject(&(&1.value == 0))
+    currency =
+      case rows |> Enum.flat_map(fn {_, _, row} -> Map.keys(row.amounts) end) |> Enum.uniq() do
+        [] -> org_currency
+        [only] -> only
+        _several -> nil
+      end
+
+    segments =
+      rows
+      |> Enum.map(fn {tone, status, %{count: count, amounts: amounts}} ->
+        %{
+          label: status,
+          value: count,
+          amount: if(currency, do: Map.get(amounts, currency, 0)),
+          tone: tone,
+          href: ~p"/invoices?#{[status: status]}"
+        }
+      end)
+      |> Enum.reject(&(&1.value == 0))
+
+    {segments, currency}
   end
 
   attr :row, :map, required: true

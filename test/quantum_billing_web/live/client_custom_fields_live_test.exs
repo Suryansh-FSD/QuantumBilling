@@ -98,6 +98,8 @@ defmodule QuantumBillingWeb.ClientCustomFieldsLiveTest do
     {:ok, view, _html} = live(conn, ~p"/clients")
 
     assert has_element?(view, "#client-col-region")
+    # The fixed columns, 14rem kept for the name, and 9rem for the one shown in the list.
+    assert has_element?(view, ~s(table[style="min-width: 95.5rem"]))
     assert has_element?(view, "#client-#{north.id}", "North")
     assert has_element?(view, "#client-#{south.id}")
 

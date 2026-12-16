@@ -148,7 +148,12 @@ defmodule QuantumBillingWeb.SharedComponents do
       <button
         type="button"
         id={"#{@id}-toggle"}
-        phx-click={JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")}
+        aria-expanded={to_string(@open)}
+        aria-controls={"#{@id}-body"}
+        phx-click={
+          JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
+          |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+        }
         class="flex h-9 w-full cursor-pointer items-center gap-1.5 px-2 text-xs font-medium text-base-content/55 transition-colors hover:text-base-content"
       >
         <.icon
@@ -157,7 +162,7 @@ defmodule QuantumBillingWeb.SharedComponents do
         />
         <.icon name={@icon} class="size-3.5" /> {@title}
       </button>
-      <div class={["space-y-1 pb-3 group-data-collapsed:hidden", @class]}>
+      <div id={"#{@id}-body"} class={["space-y-1 pb-3 group-data-collapsed:hidden", @class]}>
         {render_slot(@inner_block)}
       </div>
 
@@ -171,6 +176,8 @@ defmodule QuantumBillingWeb.SharedComponents do
             this.el.addEventListener("invalid", () => {
               if (this.el.hasAttribute("data-collapsed")) {
                 this.js().removeAttribute(this.el, "data-collapsed")
+                const toggle = this.el.querySelector(`#${this.el.id}-toggle`)
+                if (toggle) this.js().setAttribute(toggle, "aria-expanded", "true")
               }
             }, true)
           }

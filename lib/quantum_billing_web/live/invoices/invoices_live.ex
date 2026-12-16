@@ -34,6 +34,7 @@ defmodule QuantumBillingWeb.InvoicesLive do
     "Pending E-Invoice",
     "Draft",
     "E-Invoice Failed",
+    "Paid",
     "Credited",
     "Cancelled"
   ]
@@ -423,10 +424,10 @@ defmodule QuantumBillingWeb.InvoicesLive do
         <div :if={not @empty? or @live_action == :new}>
           <%!-- Wider than a phone: it scrolls sideways inside the card, the pages below stay put. --%>
           <div class="overflow-x-auto">
-            <table class={[
-              "table table-fixed",
-              if(@column_definitions != [], do: "min-w-[64rem]", else: "min-w-[60rem]")
-            ]}>
+            <table
+              class="table table-fixed"
+              style={"min-width: #{table_min_width(@column_definitions)}rem"}
+            >
               <thead>
                 <tr class={table_head_class()}>
                   <th class="w-14 text-center">S.No</th>
@@ -684,4 +685,8 @@ defmodule QuantumBillingWeb.InvoicesLive do
 
   defp editing?(%Invoice{id: id}, %{id: id}) when not is_nil(id), do: true
   defp editing?(_panel, _row), do: false
+
+  # The fixed columns come to 54.5rem; the Client column takes what's left, so
+  # the table keeps 12rem for it, and 9rem for each custom column.
+  defp table_min_width(column_definitions), do: 54.5 + 12 + 9 * length(column_definitions)
 end
