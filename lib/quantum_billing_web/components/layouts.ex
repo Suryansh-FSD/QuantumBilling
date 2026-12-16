@@ -1463,7 +1463,7 @@ defmodule QuantumBillingWeb.Layouts do
       }
       class={[
         "fixed inset-0 z-40 flex flex-col bg-base-100 shadow-2xl transition-[width] duration-200",
-        "sm:inset-y-2 sm:right-2 sm:left-auto sm:w-[32rem] sm:rounded-box sm:border sm:border-base-300",
+        "sm:inset-y-2 sm:right-2 sm:left-auto sm:w-[28rem] sm:rounded-box sm:border sm:border-base-300",
         "sm:data-expanded:w-[calc(100vw-1rem)]"
       ]}
     >
