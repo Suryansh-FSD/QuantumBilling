@@ -102,9 +102,16 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
     |> PDF.render(pdf_opts)
   end
 
-  # The design's paper; the value is cast against a fixed list before it gets here.
+  # The design's paper and margin. Both are cast against fixed lists before they
+  # get here; the guards keep anything else out of the CSS all the same.
   defp paper_size(%{page: %{size: size}}) when size in ~w(A4 Letter A5 Legal), do: size
   defp paper_size(_doc), do: "A4"
+
+  defp page_margin(%{page: %{margin: margin}})
+       when margin in ~w(6mm 10mm 14mm 18mm 22mm 26mm),
+       do: margin
+
+  defp page_margin(_doc), do: "14mm"
 
   def render("document.html", assigns) do
     ~H"""
@@ -115,7 +122,7 @@ defmodule QuantumBillingWeb.InvoicePdfGenerator do
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>{@invoice.invoice_number}</title>
         <style>
-          @page { size: <%= paper_size(@doc) %>; margin: 12mm; }
+          @page { size: <%= paper_size(@doc) %>; margin: <%= page_margin(@doc) %>; }
           body { margin: 0; padding: 16px; font-family: system-ui, -apple-system, sans-serif; background: #ffffff; color: #000000; }
           @media print {
             body { padding: 0; }

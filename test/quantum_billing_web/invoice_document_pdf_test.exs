@@ -64,14 +64,24 @@ defmodule QuantumBillingWeb.InvoiceDocumentPdfTest do
       assert html =~ "<style"
     end
 
-    # A4 stays the default; a design on other paper prints on that paper.
-    test "prints on the design's paper size" do
-      assert InvoicePdfGenerator.generate_html(invoice()) =~ "@page { size: A4; margin: 12mm; }"
+    # A4 and 14mm are the defaults; a design prints on its own paper and margin.
+    test "prints on the design's paper size and margin" do
+      assert InvoicePdfGenerator.generate_html(invoice()) =~ "@page { size: A4; margin: 14mm; }"
 
-      a5 = fn doc -> %{doc | page: %{doc.page | size: "A5"}} end
+      a5 = fn doc -> %{doc | page: %{doc.page | size: "A5", margin: "6mm"}} end
 
       assert InvoicePdfGenerator.generate_html(invoice(), adapt: a5) =~
-               "@page { size: A5; margin: 12mm; }"
+               "@page { size: A5; margin: 6mm; }"
+    end
+
+    # A hand-built page map never puts an unchecked value into the CSS.
+    test "falls back to the default margin for a value outside the list" do
+      odd = fn doc -> %{doc | page: %{doc.page | margin: "0; } body { color: red"}} end
+
+      html = InvoicePdfGenerator.generate_html(invoice(), adapt: odd)
+
+      assert html =~ "@page { size: A4; margin: 14mm; }"
+      refute html =~ "color: red"
     end
 
     test "leaves the print button out of a document meant for attaching" do
