@@ -45,13 +45,20 @@ defmodule QuantumBilling.Accounts.Scope do
   def put_tax_regime(%__MODULE__{} = scope, regime) when regime in ["gst", "vat"],
     do: %{scope | tax_regime: regime}
 
+  # Logos up to this size travel inside the page, as the Company Profile and the
+  # business picker already show them; a bigger one is fetched from /uploads.
+  @inline_logo_bytes 100_000
+
   @doc """
   The scope with the business's logo recorded, from its stored `/uploads/...`
-  path (or `nil`): the URL to show it at, or `nil` when the file is missing,
-  so the sidebar falls back to the initial instead of a broken image.
+  path (or `nil`): a `data:` URI for a small logo, else its `/uploads` URL,
+  else `nil` when the file is missing, so the sidebar shows the initial
+  instead of a broken image.
   """
-  def put_logo(%__MODULE__{} = scope, path) when is_binary(path) or is_nil(path),
-    do: %{scope | logo_url: Uploads.versioned_url(path)}
+  def put_logo(%__MODULE__{} = scope, path) when is_binary(path) or is_nil(path) do
+    url = Uploads.data_url(path, @inline_logo_bytes) || Uploads.versioned_url(path)
+    %{scope | logo_url: url}
+  end
 
   @doc "Whether the current business charges VAT, so the India GST features are off."
   def vat?(%__MODULE__{tax_regime: "vat"}), do: true

@@ -123,6 +123,23 @@ defmodule QuantumBilling.Uploads do
   def versioned_url(_path), do: nil
 
   @doc """
+  A stored upload as a `data:` URI, so a page can show it without a second
+  request to `/uploads`. `nil` when the file is missing or larger than
+  `max_bytes`, so a big file is never carried inside every page.
+  """
+  def data_url("/uploads/" <> name, max_bytes) when is_integer(max_bytes) do
+    with {:ok, file, content_type} <- locate(name),
+         {:ok, %File.Stat{size: size}} when size <= max_bytes <- File.stat(file),
+         {:ok, contents} <- File.read(file) do
+      "data:#{content_type};base64,#{Base.encode64(contents)}"
+    else
+      _missing_or_too_large -> nil
+    end
+  end
+
+  def data_url(_path, _max_bytes), do: nil
+
+  @doc """
   Gives the current business its own copy of another business's upload: `{:ok, path}`.
 
   A backup restored into another business still points at the first one's

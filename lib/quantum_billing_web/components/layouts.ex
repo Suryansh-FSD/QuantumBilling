@@ -52,7 +52,9 @@ defmodule QuantumBillingWeb.Layouts do
 
     ~H"""
     <.skip_link />
-    <div class="flex min-h-screen bg-base-200">
+    <%!-- The business logo is set once here, as a CSS variable, so the page carries
+         it a single time however many tiles draw it. --%>
+    <div id="app-shell" class="flex min-h-screen bg-base-200" style={logo_style(@current_scope)}>
       <%!-- Behind the drawer on narrow screens; a click outside closes it. --%>
       <div
         id="sidebar-backdrop"
@@ -337,7 +339,7 @@ defmodule QuantumBillingWeb.Layouts do
           "transition-colors hover:bg-base-content/[0.05]"
         ]}
       >
-        <.business_tile scope={@scope} />
+        <.business_tile id="business-switcher-tile" scope={@scope} />
         <span class="truncate font-medium">
           {if @scope.business, do: @scope.business.name, else: "Choose a business"}
         </span>
@@ -396,22 +398,24 @@ defmodule QuantumBillingWeb.Layouts do
   end
 
   attr :scope, :any, required: true
+  attr :id, :string, default: nil
 
   # The business's logo once one is uploaded, else its initial on a coloured tile.
-  # The path is served by /uploads to members of the current business only.
+  # The logo is `#app-shell`'s `--business-logo`, drawn as a background.
   defp business_tile(assigns) do
-    assigns = assign(assigns, :logo, business_logo(assigns.scope))
+    assigns = assign(assigns, :logo?, business_logo(assigns.scope) != nil)
 
     ~H"""
-    <img
-      :if={@logo}
-      src={@logo}
-      alt=""
+    <span
+      :if={@logo?}
+      id={@id}
+      data-business-logo
       aria-hidden="true"
-      class="size-5 shrink-0 rounded-[5px] bg-base-100 object-contain ring-1 ring-base-300"
+      class="size-5 shrink-0 rounded-[5px] bg-base-100 bg-[image:var(--business-logo)] bg-contain bg-center bg-no-repeat ring-1 ring-base-300"
     />
     <span
-      :if={!@logo}
+      :if={!@logo?}
+      id={@id}
       aria-hidden="true"
       class="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[0.6875rem] font-semibold leading-none text-primary-content"
     >
@@ -420,8 +424,19 @@ defmodule QuantumBillingWeb.Layouts do
     """
   end
 
+  # A data: URI for a small logo, else its /uploads URL (see Scope.put_logo/2).
+  defp business_logo(%{business: %{}, logo_url: "data:image/" <> _ = url}), do: url
   defp business_logo(%{business: %{}, logo_url: "/uploads/" <> _ = url}), do: url
   defp business_logo(_scope), do: nil
+
+  # The URL is ours (a data: URI or an /uploads path), never user text, and has
+  # no quotes, so it is safe inside url('…').
+  defp logo_style(scope) do
+    case business_logo(scope) do
+      nil -> nil
+      url -> "--business-logo: url('#{url}')"
+    end
+  end
 
   attr :notifications, :list, required: true
   attr :unread_count, :integer, required: true

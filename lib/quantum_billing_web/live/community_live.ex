@@ -1,8 +1,8 @@
 defmodule QuantumBillingWeb.CommunityLive do
   @moduledoc """
   The Community page: a wall of the people who built QuantumBilling, then
-  where to talk, who stands behind the project and how to take part, each
-  as a row-like card that opens in a new tab.
+  where to follow it, who stands behind the project and how to take part,
+  each as a row-like card that opens in a new tab.
 
   Contributors come from `QuantumBilling.GitHub`, loaded after the page shows
   so a slow or unreachable GitHub never delays it. Avatars arrive as `data:`
@@ -14,8 +14,6 @@ defmodule QuantumBillingWeb.CommunityLive do
 
   alias QuantumBilling.GitHub
 
-  # The Code Social server, where the project's channel lives (see README).
-  @discord_url "https://discord.gg/MSTNyRSPYW"
   @osworks_url "https://osworks.in"
 
   # Enough empty circles to fill the banner on a wide screen; the rest clip.
@@ -27,7 +25,6 @@ defmodule QuantumBillingWeb.CommunityLive do
      socket
      |> assign(:page_title, "Community")
      |> assign(:repo_url, GitHub.repo_url())
-     |> assign(:discord_url, @discord_url)
      |> assign(:osworks_url, @osworks_url)
      |> assign(:wall_slots, @wall_slots)
      |> assign_async(:contributors, fn ->
@@ -158,24 +155,15 @@ defmodule QuantumBillingWeb.CommunityLive do
         <.community_section
           id="community-join"
           title="Join the community"
-          text="Talk to the people building QuantumBilling and hear about new releases first."
+          text="Follow QuantumBilling on GitHub to hear about new releases first."
         >
-          <div class="grid gap-2 sm:grid-cols-2">
-            <.community_card
-              id="community-discord"
-              href={@discord_url}
-              icon="hero-chat-bubble-left-right"
-              icon_class="text-indigo-500"
-              label="Join our Discord"
-            />
-            <.community_card
-              id="community-github"
-              href={@repo_url}
-              icon="hero-star"
-              icon_class="text-amber-500"
-              label="Star us on GitHub"
-            />
-          </div>
+          <.community_card
+            id="community-github"
+            href={@repo_url}
+            icon="hero-star"
+            icon_class="text-amber-500"
+            label="Star us on GitHub"
+          />
         </.community_section>
 
         <.community_section

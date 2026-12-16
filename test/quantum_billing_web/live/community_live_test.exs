@@ -58,7 +58,8 @@ defmodule QuantumBillingWeb.CommunityLiveTest do
     {:ok, view, _html} = live(conn, ~p"/community")
     repo = QuantumBilling.GitHub.repo_url()
 
-    assert has_element?(view, ~s|#community-discord[href^="https://discord.gg/"][target=_blank]|)
+    refute has_element?(view, "#community-discord")
+    refute has_element?(view, ~s|a[href*="discord"]|)
     assert has_element?(view, ~s|#community-github[href="#{repo}"]|)
     assert has_element?(view, ~s|#community-osworks[href="https://osworks.in"]|)
     assert has_element?(view, ~s|#community-issues[href="#{repo}/issues"]|)

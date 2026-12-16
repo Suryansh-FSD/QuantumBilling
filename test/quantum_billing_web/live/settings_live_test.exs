@@ -897,7 +897,8 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert has_element?(view, "#company-logo[src^='data:image/png']")
 
       # The sidebar's business tile turns into the logo without a reload.
-      assert has_element?(view, ~s|#business-switcher img[src^="#{path}?v="]|)
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="data:image/png;base64,"]|)
     end
 
     test "the Company Profile removes the logo, and the sidebar falls back to the initial",
@@ -919,7 +920,8 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       assert Settings.get_organization().doc_logo_path == nil
       assert has_element?(view, "#company-initials")
       refute has_element?(view, "#company-remove-logo")
-      refute has_element?(view, "#business-switcher img")
+      refute has_element?(view, "#business-switcher-tile[data-business-logo]")
+      refute has_element?(view, ~s|#app-shell[style*="--business-logo"]|)
       # The profile has no form, so removing must not leave a Save button behind.
       refute has_element?(view, "button[form=settings-form]")
     end
@@ -937,7 +939,30 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
       QuantumBilling.DataCase.remove_upload_on_exit(path)
 
       {:ok, view, _html} = live(conn, ~p"/clients")
-      assert has_element?(view, ~s|#business-switcher img[src^="#{path}?v="]|)
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="data:image/png;base64,"]|)
+    end
+
+    # A big logo is not carried inside every page: the sidebar asks /uploads for it.
+    test "a large logo is linked, not inlined", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{
+            name: "big.png",
+            content: png() <> :binary.copy(<<0>>, 150_000),
+            type: "image/png"
+          }
+        ])
+
+      render_upload(logo, "big.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      assert has_element?(view, "#business-switcher-tile[data-business-logo]")
+      assert has_element?(view, ~s|#app-shell[style*="#{path}?v="]|)
+      refute has_element?(view, ~s|#app-shell[style*="data:"]|)
     end
 
     # A saved path whose file is gone (say, a cleaned build folder) must not
@@ -952,7 +977,8 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
 
       {:ok, view, _html} = live(conn, ~p"/settings/company")
 
-      refute has_element?(view, "#business-switcher img")
+      refute has_element?(view, "#business-switcher-tile[data-business-logo]")
+      refute has_element?(view, ~s|#app-shell[style*="--business-logo"]|)
       assert has_element?(view, "#company-initials")
       refute has_element?(view, "#company-logo")
       # Still removable, so the stale path can be cleared.
