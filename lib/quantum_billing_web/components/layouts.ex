@@ -66,7 +66,7 @@ defmodule QuantumBillingWeb.Layouts do
       <aside
         id="app-sidebar"
         class={[
-          "fixed inset-y-0 left-0 z-40 h-dvh w-56 shrink-0 -translate-x-full",
+          "fixed inset-y-0 left-0 z-40 h-dvh w-52 shrink-0 -translate-x-full",
           "bg-base-200 drawer-open:translate-x-0 drawer-open:shadow-xl",
           "transition-[width,translate] duration-200 ease-out motion-reduce:transition-none",
           "lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 lg:shadow-none",
@@ -110,7 +110,7 @@ defmodule QuantumBillingWeb.Layouts do
             </button>
           </div>
 
-          <%!-- Quick row: Home, the notifications bell and Settings. --%>
+          <%!-- Quick row: Home and Settings. The bell lives in the top bar. --%>
           <div
             :if={@current_scope && @current_scope.user}
             id="sidebar-quick"
@@ -135,103 +135,6 @@ defmodule QuantumBillingWeb.Layouts do
               <span class="truncate lg:sidebar-collapsed:sr-only">Home</span>
             </.link>
             <span :if={!business_chosen?(@current_scope)} class="flex-1" />
-
-            <%!-- Live feed from NotificationsHook. Absent outside a business. The
-                 wrapper is static so the panel lines up with the sidebar's edge. --%>
-            <div :if={business_chosen?(@current_scope)} class="dropdown static">
-              <div
-                tabindex="0"
-                role="button"
-                id="notifications-bell"
-                title="Notifications"
-                class="relative flex size-7 items-center justify-center rounded-field text-base-content/60 transition-colors hover:bg-base-content/[0.05] hover:text-base-content"
-                aria-label={notifications_label(@unread_count)}
-              >
-                <.icon name="hero-bell" class="size-4" />
-                <span
-                  :if={@unread_count > 0}
-                  class="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[0.625rem] font-semibold leading-4 text-white"
-                >
-                  {if @unread_count > 9, do: "9+", else: @unread_count}
-                </span>
-              </div>
-
-              <div
-                tabindex="0"
-                id="notifications-panel"
-                class="dropdown-content absolute left-2 top-full z-50 mt-1 w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-lg sm:w-96"
-              >
-                <div class="flex items-center justify-between border-b border-base-300 px-4 py-2.5">
-                  <span class="text-sm font-semibold tracking-tight">Notifications</span>
-                  <button
-                    :if={@unread_count > 0}
-                    type="button"
-                    id="notifications-mark-all"
-                    phx-click="mark_all_notifications_read"
-                    class="text-xs text-base-content/60 transition-colors hover:text-base-content"
-                  >
-                    Mark all read
-                  </button>
-                </div>
-
-                <div :if={@notifications == []} class="px-4 py-8 text-center">
-                  <.icon name="hero-bell-slash" class="mx-auto size-5 text-base-content/30" />
-                  <p class="mt-2 text-sm text-base-content/60">Nothing new</p>
-                  <p class="mt-0.5 text-xs text-base-content/45">
-                    Invoices, payments and filing reminders land here.
-                  </p>
-                </div>
-
-                <ul
-                  :if={@notifications != []}
-                  class="max-h-96 divide-y divide-base-300 overflow-y-auto"
-                >
-                  <li :for={notification <- @notifications} id={"notification-#{notification.id}"}>
-                    <%!-- A button: the server marks it read, then navigates. --%>
-                    <button
-                      type="button"
-                      phx-click="open_notification"
-                      phx-value-id={notification.id}
-                      class={[
-                        "flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-base-200",
-                        is_nil(notification.read_at) && "bg-base-200/40"
-                      ]}
-                    >
-                      <span class={[
-                        "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
-                        notification_tone(notification.severity)
-                      ]}>
-                        <.icon name={notification_icon(notification.kind)} class="size-3.5" />
-                      </span>
-
-                      <span class="min-w-0 flex-1">
-                        <span class="flex items-baseline justify-between gap-2">
-                          <span class={[
-                            "truncate text-sm",
-                            if(is_nil(notification.read_at),
-                              do: "font-semibold",
-                              else: "font-medium text-base-content/70"
-                            )
-                          ]}>
-                            {notification.title}
-                          </span>
-                          <span class="shrink-0 text-xs text-base-content/45">
-                            {relative_time(notification.inserted_at)}
-                          </span>
-                        </span>
-
-                        <span
-                          :if={notification.body}
-                          class="mt-0.5 block text-xs text-base-content/60"
-                        >
-                          {notification.body}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                </ul>
-              </div>
-            </div>
 
             <.link
               id="nav-settings"
@@ -368,24 +271,42 @@ defmodule QuantumBillingWeb.Layouts do
             </button>
           </div>
         </div>
-        <%!-- Narrow screens only: the sidebar is a drawer, opened from here. --%>
-        <div class="sticky top-0 z-10 flex h-11 items-center gap-2 border-b border-base-300 bg-base-100 px-3 lg:hidden">
-          <button
-            type="button"
-            id="sidebar-expand"
-            phx-click={JS.dispatch("qb:toggle-sidebar")}
-            aria-label="Open sidebar"
-            title="Open sidebar"
-            aria-controls="app-sidebar"
-            class="flex size-7 shrink-0 items-center justify-center rounded-field text-base-content/60 hover:bg-base-200 hover:text-base-content"
-          >
-            <.icon name="hero-bars-3" class="size-4.5" />
-          </button>
-          <.business_tile :if={business_chosen?(@current_scope)} scope={@current_scope} />
-          <span :if={business_chosen?(@current_scope)} class="truncate text-sm font-medium">
-            {@current_scope.business.name}
-          </span>
-        </div>
+        <%!-- The top bar: the notifications bell on the right. On narrow screens the
+             sidebar is a drawer, opened from the left of it. Wide and without a
+             business it would be empty, so it hides. --%>
+        <header
+          id="app-topbar"
+          class={[
+            "sticky top-0 z-10 flex h-10 shrink-0 items-center gap-2 border-b border-base-300 bg-base-200 px-3",
+            !business_chosen?(@current_scope) && "lg:hidden"
+          ]}
+        >
+          <div class="flex min-w-0 items-center gap-2 lg:hidden">
+            <button
+              type="button"
+              id="sidebar-expand"
+              phx-click={JS.dispatch("qb:toggle-sidebar")}
+              aria-label="Open sidebar"
+              title="Open sidebar"
+              aria-controls="app-sidebar"
+              class="flex size-7 shrink-0 items-center justify-center rounded-field text-base-content/60 hover:bg-base-content/[0.05] hover:text-base-content"
+            >
+              <.icon name="hero-bars-3" class="size-4.5" />
+            </button>
+            <.business_tile :if={business_chosen?(@current_scope)} scope={@current_scope} />
+            <span :if={business_chosen?(@current_scope)} class="truncate text-sm font-medium">
+              {@current_scope.business.name}
+            </span>
+          </div>
+
+          <div class="ml-auto flex items-center gap-1">
+            <.notifications_bell
+              :if={business_chosen?(@current_scope)}
+              notifications={@notifications}
+              unread_count={@unread_count}
+            />
+          </div>
+        </header>
 
         <main
           id="main-content"
@@ -476,15 +397,132 @@ defmodule QuantumBillingWeb.Layouts do
 
   attr :scope, :any, required: true
 
-  # The business's initial on a coloured tile, like a workspace logo.
+  # The business's logo once one is uploaded, else its initial on a coloured tile.
+  # The path is served by /uploads to members of the current business only.
   defp business_tile(assigns) do
+    assigns = assign(assigns, :logo, business_logo(assigns.scope))
+
     ~H"""
+    <img
+      :if={@logo}
+      src={@logo}
+      alt=""
+      aria-hidden="true"
+      class="size-5 shrink-0 rounded-[5px] bg-base-100 object-contain ring-1 ring-base-300"
+    />
     <span
+      :if={!@logo}
       aria-hidden="true"
       class="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-primary text-[0.6875rem] font-semibold leading-none text-primary-content"
     >
       {business_initial(@scope)}
     </span>
+    """
+  end
+
+  defp business_logo(%{business: %{}, logo_path: "/uploads/" <> _ = path}), do: path
+  defp business_logo(_scope), do: nil
+
+  attr :notifications, :list, required: true
+  attr :unread_count, :integer, required: true
+
+  # The bell at the right of the top bar and its panel, fed by NotificationsHook.
+  defp notifications_bell(assigns) do
+    ~H"""
+    <div class="dropdown dropdown-end">
+      <div
+        tabindex="0"
+        role="button"
+        id="notifications-bell"
+        title="Notifications"
+        class="relative flex size-7 items-center justify-center rounded-field text-base-content/60 transition-colors hover:bg-base-content/[0.05] hover:text-base-content"
+        aria-label={notifications_label(@unread_count)}
+      >
+        <.icon name="hero-bell" class="size-4" />
+        <span
+          :if={@unread_count > 0}
+          class="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[0.625rem] font-semibold leading-4 text-white"
+        >
+          {if @unread_count > 9, do: "9+", else: @unread_count}
+        </span>
+      </div>
+
+      <div
+        tabindex="0"
+        id="notifications-panel"
+        class="dropdown-content z-50 mt-1 w-80 max-w-[calc(100vw-1rem)] overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-lg sm:w-96"
+      >
+        <div class="flex items-center justify-between border-b border-base-300 px-4 py-2.5">
+          <span class="text-sm font-semibold tracking-tight">Notifications</span>
+          <button
+            :if={@unread_count > 0}
+            type="button"
+            id="notifications-mark-all"
+            phx-click="mark_all_notifications_read"
+            class="text-xs text-base-content/60 transition-colors hover:text-base-content"
+          >
+            Mark all read
+          </button>
+        </div>
+
+        <div :if={@notifications == []} class="px-4 py-8 text-center">
+          <.icon name="hero-bell-slash" class="mx-auto size-5 text-base-content/30" />
+          <p class="mt-2 text-sm text-base-content/60">Nothing new</p>
+          <p class="mt-0.5 text-xs text-base-content/45">
+            Invoices, payments and filing reminders land here.
+          </p>
+        </div>
+
+        <ul
+          :if={@notifications != []}
+          class="max-h-96 divide-y divide-base-300 overflow-y-auto"
+        >
+          <li :for={notification <- @notifications} id={"notification-#{notification.id}"}>
+            <%!-- A button: the server marks it read, then navigates. --%>
+            <button
+              type="button"
+              phx-click="open_notification"
+              phx-value-id={notification.id}
+              class={[
+                "flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-base-200",
+                is_nil(notification.read_at) && "bg-base-200/40"
+              ]}
+            >
+              <span class={[
+                "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
+                notification_tone(notification.severity)
+              ]}>
+                <.icon name={notification_icon(notification.kind)} class="size-3.5" />
+              </span>
+
+              <span class="min-w-0 flex-1">
+                <span class="flex items-baseline justify-between gap-2">
+                  <span class={[
+                    "truncate text-sm",
+                    if(is_nil(notification.read_at),
+                      do: "font-semibold",
+                      else: "font-medium text-base-content/70"
+                    )
+                  ]}>
+                    {notification.title}
+                  </span>
+                  <span class="shrink-0 text-xs text-base-content/45">
+                    {relative_time(notification.inserted_at)}
+                  </span>
+                </span>
+
+                <span
+                  :if={notification.body}
+                  class="mt-0.5 block text-xs text-base-content/60"
+                >
+                  {notification.body}
+                </span>
+              </span>
+            </button>
+          </li>
+        </ul>
+      </div>
+    </div>
     """
   end
 
@@ -1410,7 +1448,7 @@ defmodule QuantumBillingWeb.Layouts do
       }
       class={[
         "fixed inset-0 z-40 flex flex-col bg-base-100 shadow-2xl transition-[width] duration-200",
-        "sm:inset-y-2 sm:right-2 sm:left-auto sm:w-[35rem] sm:rounded-box sm:border sm:border-base-300",
+        "sm:inset-y-2 sm:right-2 sm:left-auto sm:w-[32rem] sm:rounded-box sm:border sm:border-base-300",
         "sm:data-expanded:w-[calc(100vw-1rem)]"
       ]}
     >

@@ -325,7 +325,7 @@ defmodule QuantumBillingWeb.UserAuth do
         scope = choose_business(scope, get_session(conn, :business_id))
         Repo.put_business(scope.business)
         Audit.put_actor(user_actor(user, ClientIP.client_ip(conn)))
-        scope = put_tax_regime(scope)
+        scope = put_business_settings(scope)
 
         conn
         |> assign(:current_scope, scope)
@@ -761,7 +761,7 @@ defmodule QuantumBillingWeb.UserAuth do
       %Scope{business: business, user: user} = scope ->
         Repo.put_business(business)
         Audit.put_actor(user_actor(user, socket_ip(socket)))
-        Phoenix.Component.assign(socket, :current_scope, put_tax_regime(scope))
+        Phoenix.Component.assign(socket, :current_scope, put_business_settings(scope))
 
       nil ->
         Repo.put_business(nil)
@@ -795,11 +795,16 @@ defmodule QuantumBillingWeb.UserAuth do
   end
 
   # Read once per request or mount, after `Repo` points at the business, so the
-  # sidebar and the GST-only pages need no query of their own.
-  defp put_tax_regime(%Scope{business: %{}, tax_regime: nil} = scope),
-    do: Scope.put_tax_regime(scope, Organization.tax_regime(Settings.get_organization()))
+  # sidebar (its logo) and the GST-only pages need no query of their own.
+  defp put_business_settings(%Scope{business: %{}, tax_regime: nil} = scope) do
+    organization = Settings.get_organization()
 
-  defp put_tax_regime(scope), do: scope
+    scope
+    |> Scope.put_tax_regime(Organization.tax_regime(organization))
+    |> Scope.put_logo(organization.doc_logo_path)
+  end
+
+  defp put_business_settings(scope), do: scope
 
   @doc "Returns the path to redirect to after log in."
   # Already logged in: redirect to settings.

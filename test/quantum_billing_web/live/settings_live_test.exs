@@ -895,6 +895,49 @@ defmodule QuantumBillingWeb.SettingsLiveTest do
 
       # And it reaches the document, not just the database.
       assert has_element?(view, "#company-logo[src^='data:image/png']")
+
+      # The sidebar's business tile turns into the logo without a reload.
+      assert has_element?(view, ~s|#business-switcher img[src="#{path}"]|)
+    end
+
+    test "the Company Profile removes the logo, and the sidebar falls back to the initial",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+      refute has_element?(view, "#company-remove-logo")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      render_upload(logo, "logo.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      view |> element("#company-remove-logo") |> render_click()
+
+      assert Settings.get_organization().doc_logo_path == nil
+      assert has_element?(view, "#company-initials")
+      refute has_element?(view, "#company-remove-logo")
+      refute has_element?(view, "#business-switcher img")
+      # The profile has no form, so removing must not leave a Save button behind.
+      refute has_element?(view, "button[form=settings-form]")
+    end
+
+    test "a page loaded with a logo already saved shows it in the sidebar", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/settings/company")
+
+      logo =
+        file_input(view, "#company-logo-upload", :logo, [
+          %{name: "logo.png", content: png(), type: "image/png"}
+        ])
+
+      render_upload(logo, "logo.png")
+      path = Settings.get_organization().doc_logo_path
+      QuantumBilling.DataCase.remove_upload_on_exit(path)
+
+      {:ok, view, _html} = live(conn, ~p"/clients")
+      assert has_element?(view, ~s|#business-switcher img[src="#{path}"]|)
     end
 
     test "explains size and type validation errors in the picker", %{conn: conn} do

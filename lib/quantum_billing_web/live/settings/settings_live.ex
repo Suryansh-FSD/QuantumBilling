@@ -165,15 +165,19 @@ defmodule QuantumBillingWeb.SettingsLive do
     |> assign(:sample, InvoiceDocument.sample(organization))
     # Inlined so it survives an expired session on /uploads; template previews keep the path.
     |> assign(:logo_src, InvoicePdfGenerator.inline_logo(organization.doc_logo_path))
-    |> assign_tax_regime(organization)
+    |> assign_scope_settings(organization)
   end
 
-  # The sidebar follows a regime change at once, not on the next page load.
-  defp assign_tax_regime(socket, organization) do
+  # The sidebar follows a regime or logo change at once, not on the next page load.
+  defp assign_scope_settings(socket, organization) do
     case socket.assigns[:current_scope] do
       %Scope{business: %{}} = scope ->
-        regime = Organization.tax_regime(organization)
-        assign(socket, :current_scope, Scope.put_tax_regime(scope, regime))
+        scope =
+          scope
+          |> Scope.put_tax_regime(Organization.tax_regime(organization))
+          |> Scope.put_logo(organization.doc_logo_path)
+
+        assign(socket, :current_scope, scope)
 
       _no_business ->
         socket
@@ -376,7 +380,8 @@ defmodule QuantumBillingWeb.SettingsLive do
         {:noreply,
          socket
          |> assign_organization(organization)
-         |> assign_form(:customization)
+         # Customization or the Company Profile: only the open section's form.
+         |> assign_form(socket.assigns.section)
          |> put_flash(:info, "Logo removed.")}
 
       {:error, _changeset} ->
@@ -928,13 +933,22 @@ defmodule QuantumBillingWeb.SettingsLive do
       notifications={@notifications}
       unread_count={@unread_count}
     >
-      <%!-- The profile is a sheet centred on the page; the rest use the full width. --%>
+      <%!-- The profile is a set of cards centred on the page; the rest use the full width. --%>
       <div
         id="settings-page"
-        class={["flex flex-1 flex-col", @section == :company && "mx-auto w-full max-w-2xl"]}
+        class={["flex flex-1 flex-col", @section == :company && "mx-auto w-full max-w-4xl"]}
       >
         <.header>
           {section(@section).title}
+          <:actions :if={@section == :company}>
+            <.link
+              navigate={~p"/settings/general"}
+              id="company-edit-details"
+              class={secondary_button_class()}
+            >
+              <.icon name="hero-pencil-square" class="size-4" /> Edit details
+            </.link>
+          </:actions>
           <:actions :if={@form && @section != :customization}>
             <button
               type="submit"
@@ -948,7 +962,16 @@ defmodule QuantumBillingWeb.SettingsLive do
         </.header>
 
         <div class="flex flex-1 flex-col gap-3">
-          <.card padding="p-4" class={["flex flex-col", panel_height_class(@section)]}>
+          <%!-- The profile draws its own cards. --%>
+          <%= if @section == :company do %>
+            {render_panel(assigns)}
+          <% end %>
+
+          <.card
+            :if={@section != :company}
+            padding="p-4"
+            class={["flex flex-col", panel_height_class(@section)]}
+          >
             {render_panel(assigns)}
           </.card>
 
@@ -989,10 +1012,9 @@ defmodule QuantumBillingWeb.SettingsLive do
   end
 
   # The SMTP panel fits one desktop screen, so only its delivery log scrolls:
-  # 7rem is the top bar, the main padding and the page header. The profile sheet
-  # takes its own height; every other panel fills the page.
+  # 7rem is the top bar, the main padding and the page header. Every other panel
+  # fills the page (the profile draws its own cards and is never wrapped).
   defp panel_height_class(:smtp), do: "lg:h-[calc(100dvh-7rem)] lg:min-h-[34rem]"
-  defp panel_height_class(:company), do: nil
   defp panel_height_class(_section), do: "flex-1"
 
   # Tax's lists are `{code, label}`; a select wants `{label, value}`.
@@ -1303,56 +1325,96 @@ defmodule QuantumBillingWeb.SettingsLive do
       |> assign(:owner?, Scope.owner?(assigns.current_scope))
 
     ~H"""
-    <div id="company-profile" class="flex flex-col divide-y divide-base-300">
-      <section id="company-identity" class="flex flex-wrap items-center gap-4 pb-5">
-        <span class="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-box border border-base-300 bg-base-100">
-          <%= if @organization.doc_logo_path do %>
-            <img
-              id="company-logo"
-              src={@logo_src}
-              alt={"#{@name} logo"}
-              class="max-h-full max-w-full object-contain p-1.5"
-            />
-          <% else %>
-            <span
-              id="company-initials"
-              class="flex size-full items-center justify-center bg-base-200 text-lg font-semibold text-base-content/70"
-            >
-              {company_initials(@name)}
-            </span>
-          <% end %>
-        </span>
-
-        <div class="min-w-0 flex-1">
-          <h2 id="company-name" class="truncate text-base font-semibold tracking-tight">
-            {@name}
-          </h2>
-          <p class="truncate text-sm text-base-content/55">
-            {if present?(@organization.trade_name),
-              do: "Trading as #{@organization.trade_name}",
-              else: "Shown at the top of every invoice"}
-          </p>
-        </div>
-
-        <.logo_upload
-          upload={@uploads.logo}
-          label={if @organization.doc_logo_path, do: "Change logo", else: "Add logo"}
+    <div id="company-profile" class="flex flex-col gap-3">
+      <%!-- Identity: a banner strip, the logo tile over its edge, the name and its badges. --%>
+      <.card as="section" id="company-identity" padding="p-0" class="overflow-hidden">
+        <div
+          aria-hidden="true"
+          class="h-16 bg-gradient-to-r from-primary/15 via-primary/5 to-transparent sm:h-20"
         />
-      </section>
 
-      <section id="company-details" class="py-5">
-        <div class="mb-3 flex items-center justify-between gap-4">
-          <h3 class="text-sm font-semibold">Details</h3>
-          <.link
-            navigate={~p"/settings/general"}
-            id="company-edit-details"
-            class="inline-flex items-center gap-1 text-sm text-base-content/60 transition-colors hover:text-base-content"
-          >
-            <.icon name="hero-pencil-square" class="size-4" /> Edit
-          </.link>
+        <div class="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end">
+          <span class="-mt-10 flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-box border border-base-300 bg-base-100 shadow-sm ring-4 ring-base-100">
+            <%= if @organization.doc_logo_path do %>
+              <img
+                id="company-logo"
+                src={@logo_src}
+                alt={"#{@name} logo"}
+                class="max-h-full max-w-full object-contain p-2"
+              />
+            <% else %>
+              <span
+                id="company-initials"
+                class="flex size-full items-center justify-center bg-base-200 text-xl font-semibold tracking-tight text-base-content/70"
+              >
+                {company_initials(@name)}
+              </span>
+            <% end %>
+          </span>
+
+          <div class="min-w-0 flex-1">
+            <h2 id="company-name" class="truncate text-lg font-semibold tracking-tight">
+              {@name}
+            </h2>
+            <p class="truncate text-sm text-base-content/55">
+              {if present?(@organization.trade_name),
+                do: "Trading as #{@organization.trade_name}",
+                else: "Shown at the top of every invoice"}
+            </p>
+
+            <div id="company-badges" class="mt-2 flex flex-wrap items-center gap-1.5">
+              <span :if={present?(@organization.gstin)} class={company_badge_class()}>
+                <span class="text-base-content/45">{if(@vat?, do: "VAT", else: "GSTIN")}</span>
+                <span class="font-mono">{@organization.gstin}</span>
+              </span>
+              <span
+                :if={not @vat? and present?(@organization.state)}
+                class={company_badge_class()}
+              >
+                <.icon name="hero-map-pin" class="size-3 text-base-content/45" />
+                {@organization.state}
+              </span>
+              <span class={company_badge_class()}>
+                <.icon
+                  name={if(@owner?, do: "hero-key", else: "hero-user")}
+                  class="size-3 text-base-content/45"
+                />
+                {if @owner?, do: "Owner", else: "Staff"}
+              </span>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-1 sm:items-end">
+            <div class="flex flex-wrap items-start gap-1.5">
+              <.logo_upload
+                upload={@uploads.logo}
+                label={if @organization.doc_logo_path, do: "Change logo", else: "Add logo"}
+              />
+              <button
+                :if={@organization.doc_logo_path}
+                type="button"
+                id="company-remove-logo"
+                phx-click="remove_logo"
+                data-confirm="Remove the logo? Invoices show the QuantumBilling mark until you add another."
+                data-confirm-label="Remove logo"
+                data-confirm-tone="danger"
+                class={[
+                  secondary_button_class(),
+                  "hover:border-error/40 hover:bg-error/5 hover:text-error"
+                ]}
+              >
+                <.icon name="hero-trash" class="size-4" /> Remove
+              </button>
+            </div>
+            <p class="text-2xs text-base-content/45">
+              PNG, JPEG, GIF or WebP, up to {div(Uploads.max_bytes(), 1_000_000)}MB.
+            </p>
+          </div>
         </div>
+      </.card>
 
-        <dl class="divide-y divide-base-200">
+      <div id="company-details" class="grid gap-3 md:grid-cols-2">
+        <.profile_group id="company-registration" title="Registration" icon="hero-identification">
           <.company_row label="Legal name">{blank_dash(@organization.company_name)}</.company_row>
           <.company_row label={if(@vat?, do: "VAT number", else: "GSTIN")} mono>
             {blank_dash(@organization.gstin)}
@@ -1363,14 +1425,23 @@ defmodule QuantumBillingWeb.SettingsLive do
           <.company_row :if={not @vat?} label="State">
             {blank_dash(@organization.state)}
           </.company_row>
+        </.profile_group>
+
+        <.profile_group id="company-contact" title="Contact" icon="hero-envelope">
           <.company_row label="Address">{company_address(@organization)}</.company_row>
           <.company_row label="Email">{blank_dash(@organization.email)}</.company_row>
           <.company_row label="Phone">{blank_dash(@organization.phone)}</.company_row>
+        </.profile_group>
+
+        <.profile_group id="company-billing" title="Billing" icon="hero-banknotes">
           <.company_row label="Financial year">
             {blank_dash(@organization.financial_year)}
           </.company_row>
           <.company_row label="Currency">{blank_dash(@organization.currency)}</.company_row>
-          <.company_row label="Team">
+        </.profile_group>
+
+        <.profile_group id="company-people" title="Team" icon="hero-user-group">
+          <.company_row label="Members">
             <.link
               :if={@owner?}
               navigate={~p"/settings/team"}
@@ -1386,11 +1457,15 @@ defmodule QuantumBillingWeb.SettingsLive do
             </span>
           </.company_row>
           <.company_row label="Your role">{if @owner?, do: "Owner", else: "Staff"}</.company_row>
-        </dl>
-      </section>
+        </.profile_group>
+      </div>
 
-      <section :if={@owner?} id="company-danger" class="pt-5">
-        <div class="flex flex-col gap-3 rounded-box border border-error/40 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <section
+        :if={@owner?}
+        id="company-danger"
+        class="rounded-box border border-error/40 bg-base-100"
+      >
+        <div class="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 class="text-sm font-semibold text-error">Archive business</h3>
             <p class="mt-0.5 text-sm text-base-content/60">
@@ -2601,6 +2676,38 @@ defmodule QuantumBillingWeb.SettingsLive do
     </div>
     """
   end
+
+  attr :id, :string, required: true
+  attr :title, :string, required: true
+  attr :icon, :string, required: true
+  slot :inner_block, required: true
+
+  # One card of the Company Profile: a small icon heading over its rows.
+  defp profile_group(assigns) do
+    ~H"""
+    <.card
+      as="section"
+      id={@id}
+      padding="p-0"
+      class="transition-shadow duration-200 hover:shadow-sm"
+    >
+      <h3 class="flex items-center gap-2 border-b border-base-200 px-4 py-2.5 text-sm font-semibold">
+        <span class="flex size-6 items-center justify-center rounded-field bg-base-200 text-base-content/60">
+          <.icon name={@icon} class="size-3.5" />
+        </span>
+        {@title}
+      </h3>
+      <dl class="divide-y divide-base-200 px-4 py-3">
+        {render_slot(@inner_block)}
+      </dl>
+    </.card>
+    """
+  end
+
+  defp company_badge_class,
+    do:
+      "inline-flex items-center gap-1 rounded-full border border-base-300 bg-base-200/60 " <>
+        "px-2 py-0.5 text-xs font-medium text-base-content/75"
 
   defp company_display_name(%{organization: organization, current_scope: scope}) do
     if present?(organization.company_name),

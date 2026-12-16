@@ -36,6 +36,13 @@ defmodule QuantumBillingWeb.NotificationsBellTest do
       assert has_element?(view, "#notifications-panel", "Nothing new")
     end
 
+    test "sits in the top bar, not the sidebar's Home row", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/clients")
+
+      assert has_element?(view, "#app-topbar #notifications-bell")
+      refute has_element?(view, "#sidebar-quick #notifications-bell")
+    end
+
     test "offers nothing to mark read and reports none unread", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/clients")
 
