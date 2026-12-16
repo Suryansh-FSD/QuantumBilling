@@ -285,117 +285,120 @@ defmodule QuantumBillingWeb.RecurringLive do
         />
 
         <div :if={@profiles != []}>
-          <table class="table table-fixed">
-            <thead>
-              <tr class={table_head_class()}>
-                <th><.col_head label="Profile Title" icon="hero-tag" /></th>
-                <th><.col_head label="Client" icon="hero-building-office" /></th>
-                <th><.col_head label="Frequency" icon="hero-arrow-path" /></th>
-                <th><.col_head label="Next Run Date" icon="hero-calendar" /></th>
-                <th><.col_head label="Auto-Email PDF" icon="hero-envelope" /></th>
-                <th><.col_head label="Status" icon="hero-signal" /></th>
-                <th><.col_head label="Actions" icon="hero-cursor-arrow-rays" /></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr :for={p <- @profiles} id={"profile-#{p.id}"} class={table_row_class()}>
-                <td class="font-medium">{p.title}</td>
-                <td>{if p.client, do: p.client.name, else: "No Client"}</td>
-                <td><span class="badge badge-ghost text-xs">{p.frequency}</span></td>
-                <td>
-                  <div class="font-mono text-xs">{p.next_run_date}</div>
-                  <button
-                    type="button"
-                    id={"recurring-reschedule-#{p.id}"}
-                    phx-click={JS.push_focus() |> JS.push("edit_next_run")}
-                    phx-value-id={p.id}
-                    aria-label={"Change date for #{p.title}"}
-                    class="mt-0.5 rounded text-xs font-medium text-primary underline-offset-2 transition-colors hover:text-primary/80 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                  >
-                    Change date
-                  </button>
-                </td>
-                <td>
-                  <span class={
-                    if p.auto_send_email,
-                      do: "text-emerald-500 font-semibold",
-                      else: "text-base-content/40"
-                  }>
-                    {if p.auto_send_email, do: "Yes (PDF Attached)", else: "Disabled"}
-                  </span>
-                </td>
-                <td>
-                  <%= cond do %>
-                    <% RecurringProfile.auto_paused?(p) -> %>
-                      <div class="flex flex-col gap-0.5">
-                        <span
-                          id={"recurring-status-#{p.id}"}
-                          class="badge badge-error text-xs gap-1 font-semibold"
-                          title={"Auto-paused after #{p.consecutive_failures} failures: #{p.last_failure_reason}"}
-                        >
-                          <.icon name="hero-exclamation-triangle" class="size-3" />
-                          Paused (Circuit Breaker)
-                        </span>
-                        <span
-                          :if={p.last_failure_reason}
-                          class="text-[10px] text-error/80 truncate max-w-[160px]"
-                          title={p.last_failure_reason}
-                        >
-                          {p.last_failure_reason}
-                        </span>
-                      </div>
-                    <% p.status == "Active" and (p.consecutive_failures || 0) > 0 -> %>
-                      <div class="flex flex-col gap-0.5">
-                        <span
-                          id={"recurring-status-#{p.id}"}
-                          class="badge badge-warning text-xs gap-1"
-                          title={"Failed #{p.consecutive_failures} time(s): #{p.last_failure_reason}"}
-                        >
-                          <.icon name="hero-exclamation-circle" class="size-3" />
-                          Active ({p.consecutive_failures} fail)
-                        </span>
-                        <span
-                          :if={p.last_failure_reason}
-                          class="text-[10px] text-warning/80 truncate max-w-[160px]"
-                          title={p.last_failure_reason}
-                        >
-                          {p.last_failure_reason}
-                        </span>
-                      </div>
-                    <% p.status == "Active" -> %>
-                      <span id={"recurring-status-#{p.id}"} class="badge badge-success text-xs">Active</span>
-                    <% true -> %>
-                      <span id={"recurring-status-#{p.id}"} class="badge badge-ghost text-xs">Paused</span>
-                  <% end %>
-                </td>
-                <td>
-                  <div class="flex items-center gap-2">
+          <%!-- Wider than a phone: it scrolls sideways inside the card, the pages below stay put. --%>
+          <div class="overflow-x-auto">
+            <table id="recurring-profiles" class="table min-w-[48rem] table-fixed">
+              <thead>
+                <tr class={table_head_class()}>
+                  <th><.col_head label="Profile Title" icon="hero-tag" /></th>
+                  <th><.col_head label="Client" icon="hero-building-office" /></th>
+                  <th><.col_head label="Frequency" icon="hero-arrow-path" /></th>
+                  <th><.col_head label="Next Run Date" icon="hero-calendar" /></th>
+                  <th><.col_head label="Auto-Email PDF" icon="hero-envelope" /></th>
+                  <th><.col_head label="Status" icon="hero-signal" /></th>
+                  <th><.col_head label="Actions" icon="hero-cursor-arrow-rays" /></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={p <- @profiles} id={"profile-#{p.id}"} class={table_row_class()}>
+                  <td class="font-medium">{p.title}</td>
+                  <td>{if p.client, do: p.client.name, else: "No Client"}</td>
+                  <td><span class="badge badge-ghost text-xs">{p.frequency}</span></td>
+                  <td>
+                    <div class="font-mono text-xs">{p.next_run_date}</div>
                     <button
                       type="button"
-                      phx-click="toggle_status"
+                      id={"recurring-reschedule-#{p.id}"}
+                      phx-click={JS.push_focus() |> JS.push("edit_next_run")}
                       phx-value-id={p.id}
-                      class="btn btn-xs btn-ghost"
+                      aria-label={"Change date for #{p.title}"}
+                      class="mt-0.5 rounded text-xs font-medium text-primary underline-offset-2 transition-colors hover:text-primary/80 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                     >
-                      {if p.status == "Active", do: "Pause", else: "Activate"}
+                      Change date
                     </button>
+                  </td>
+                  <td>
+                    <span class={
+                      if p.auto_send_email,
+                        do: "text-emerald-500 font-semibold",
+                        else: "text-base-content/40"
+                    }>
+                      {if p.auto_send_email, do: "Yes (PDF Attached)", else: "Disabled"}
+                    </span>
+                  </td>
+                  <td>
+                    <%= cond do %>
+                      <% RecurringProfile.auto_paused?(p) -> %>
+                        <div class="flex flex-col gap-0.5">
+                          <span
+                            id={"recurring-status-#{p.id}"}
+                            class="badge badge-error text-xs gap-1 font-semibold"
+                            title={"Auto-paused after #{p.consecutive_failures} failures: #{p.last_failure_reason}"}
+                          >
+                            <.icon name="hero-exclamation-triangle" class="size-3" />
+                            Paused (Circuit Breaker)
+                          </span>
+                          <span
+                            :if={p.last_failure_reason}
+                            class="text-[10px] text-error/80 truncate max-w-[160px]"
+                            title={p.last_failure_reason}
+                          >
+                            {p.last_failure_reason}
+                          </span>
+                        </div>
+                      <% p.status == "Active" and (p.consecutive_failures || 0) > 0 -> %>
+                        <div class="flex flex-col gap-0.5">
+                          <span
+                            id={"recurring-status-#{p.id}"}
+                            class="badge badge-warning text-xs gap-1"
+                            title={"Failed #{p.consecutive_failures} time(s): #{p.last_failure_reason}"}
+                          >
+                            <.icon name="hero-exclamation-circle" class="size-3" />
+                            Active ({p.consecutive_failures} fail)
+                          </span>
+                          <span
+                            :if={p.last_failure_reason}
+                            class="text-[10px] text-warning/80 truncate max-w-[160px]"
+                            title={p.last_failure_reason}
+                          >
+                            {p.last_failure_reason}
+                          </span>
+                        </div>
+                      <% p.status == "Active" -> %>
+                        <span id={"recurring-status-#{p.id}"} class="badge badge-success text-xs">Active</span>
+                      <% true -> %>
+                        <span id={"recurring-status-#{p.id}"} class="badge badge-ghost text-xs">Paused</span>
+                    <% end %>
+                  </td>
+                  <td>
+                    <div class="flex items-center gap-2">
+                      <button
+                        type="button"
+                        phx-click="toggle_status"
+                        phx-value-id={p.id}
+                        class="btn btn-xs btn-ghost"
+                      >
+                        {if p.status == "Active", do: "Pause", else: "Activate"}
+                      </button>
 
-                    <button
-                      type="button"
-                      id={"recurring-delete-#{p.id}"}
-                      phx-click="delete"
-                      phx-value-id={p.id}
-                      aria-label="Move recurring profile to the Bin"
-                      title="Move to Bin"
-                      data-confirm="Move this recurring profile to the Bin? It stops billing, and can be restored from there."
-                      class={row_delete_class()}
-                    >
-                      <.icon name="hero-trash" class="size-4" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                      <button
+                        type="button"
+                        id={"recurring-delete-#{p.id}"}
+                        phx-click="delete"
+                        phx-value-id={p.id}
+                        aria-label="Move recurring profile to the Bin"
+                        title="Move to Bin"
+                        data-confirm="Move this recurring profile to the Bin? It stops billing, and can be restored from there."
+                        class={row_delete_class()}
+                      >
+                        <.icon name="hero-trash" class="size-4" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div :if={not @empty?} class="mt-auto flex items-center justify-end pt-4">

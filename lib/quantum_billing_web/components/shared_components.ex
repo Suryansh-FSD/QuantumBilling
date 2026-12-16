@@ -142,6 +142,7 @@ defmodule QuantumBillingWeb.SharedComponents do
     <section
       id={@id}
       data-collapsed={!@open && "true"}
+      phx-hook=".RevealInvalid"
       class="group border-t border-base-300 first:border-t-0"
     >
       <button
@@ -159,6 +160,22 @@ defmodule QuantumBillingWeb.SharedComponents do
       <div class={["space-y-1 pb-3 group-data-collapsed:hidden", @class]}>
         {render_slot(@inner_block)}
       </div>
+
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".RevealInvalid">
+        // A submit's native validation can't focus or point at a field in a
+        // collapsed (hidden) section, so the panel would seem not to respond.
+        // "invalid" fires on each failing field first: this section opens then,
+        // through LiveView's JS so a later render keeps it open.
+        export default {
+          mounted() {
+            this.el.addEventListener("invalid", () => {
+              if (this.el.hasAttribute("data-collapsed")) {
+                this.js().removeAttribute(this.el, "data-collapsed")
+              }
+            }, true)
+          }
+        }
+      </script>
     </section>
     """
   end

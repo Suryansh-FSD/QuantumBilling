@@ -1376,6 +1376,10 @@ defmodule QuantumBillingWeb.Layouts do
 
   `on_close` runs after the focused input is left, so a blur-saved field
   is pushed before the panel goes.
+
+  Opening moves keyboard focus into the panel (an `autofocus` field, else the
+  close button) and closing hands it back to what opened it, while that is
+  still on the page.
   """
   attr :id, :string, required: true
   attr :on_close, JS, required: true
@@ -1395,6 +1399,7 @@ defmodule QuantumBillingWeb.Layouts do
       role="dialog"
       aria-label={@label}
       data-expanded={@expanded && "true"}
+      phx-hook=".PanelFocus"
       phx-window-keydown={@close}
       phx-key="Escape"
       phx-mounted={
@@ -1435,6 +1440,31 @@ defmodule QuantumBillingWeb.Layouts do
       </div>
 
       <div class="@container min-h-0 flex-1 overflow-y-auto">{render_slot(@inner_block)}</div>
+
+      <script :type={Phoenix.LiveView.ColocatedHook} name=".PanelFocus">
+        // Focus goes into the panel when it opens, unless already there (an
+        // autofocus field), and back to the opener when it closes. The opener
+        // is found again by id, since the list behind may have re-rendered it.
+        export default {
+          mounted() {
+            const opener = document.activeElement
+            this.openerId = opener && opener !== document.body ? opener.id : null
+            this.opener = opener
+
+            if (!this.el.contains(document.activeElement)) {
+              const target =
+                this.el.querySelector("[autofocus]") || this.el.querySelector(`#${this.el.id}-close`)
+              if (target) target.focus()
+            }
+          },
+          destroyed() {
+            const opener =
+              (this.opener && this.opener.isConnected && this.opener) ||
+              (this.openerId && document.getElementById(this.openerId))
+            if (opener && document.activeElement === document.body) opener.focus()
+          }
+        }
+      </script>
     </aside>
     """
   end

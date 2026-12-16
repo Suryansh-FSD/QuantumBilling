@@ -362,160 +362,163 @@ defmodule QuantumBillingWeb.EWayBillsLive do
           }
         />
         <div :if={not @empty?}>
-          <table id="e-way-bills" class="table table-fixed">
-            <thead>
-              <tr class={table_head_class()}>
-                <th class="w-14 text-center">S.No</th>
+          <%!-- Wider than a phone: it scrolls sideways inside the card, the pages below stay put. --%>
+          <div class="overflow-x-auto">
+            <table id="e-way-bills" class="table table-fixed">
+              <thead>
+                <tr class={table_head_class()}>
+                  <th class="w-14 text-center">S.No</th>
 
-                <th class="w-36">
-                  <.sortable_th label="EWB No." field={:ewb_no} />
-                </th>
+                  <th class="w-36">
+                    <.sortable_th label="EWB No." field={:ewb_no} />
+                  </th>
 
-                <th class="w-32"><.col_head label="Document No." icon="hero-document-text" /></th>
+                  <th class="w-32"><.col_head label="Document No." icon="hero-document-text" /></th>
 
-                <th class="w-28">
-                  <.sortable_th label="Issued On" field={:issued_on} icon="hero-calendar" />
-                </th>
+                  <th class="w-28">
+                    <.sortable_th label="Issued On" field={:issued_on} icon="hero-calendar" />
+                  </th>
 
-                <th><.col_head label="To" icon="hero-building-office" /></th>
+                  <th><.col_head label="To" icon="hero-building-office" /></th>
 
-                <th class="w-60"><.col_head label="Route" icon="hero-map" /></th>
+                  <th class="w-60"><.col_head label="Route" icon="hero-map" /></th>
 
-                <th class="w-32">
-                  <.sortable_th label="Value" field={:value} icon="hero-banknotes" />
-                </th>
+                  <th class="w-32">
+                    <.sortable_th label="Value" field={:value} icon="hero-banknotes" />
+                  </th>
 
-                <th class="w-28"><.col_head label="Status" icon="hero-signal" /></th>
+                  <th class="w-28"><.col_head label="Status" icon="hero-signal" /></th>
 
-                <th class="w-52"><.col_head label="Actions" icon="hero-cursor-arrow-rays" /></th>
-              </tr>
-            </thead>
+                  <th class="w-52"><.col_head label="Actions" icon="hero-cursor-arrow-rays" /></th>
+                </tr>
+              </thead>
 
-            <tbody>
-              <tr
-                :for={{row, index} <- Enum.with_index(@rows)}
-                id={"ewb-#{row.ewb_no}"}
-                class={table_row_class()}
-              >
-                <td class="whitespace-nowrap text-center text-(--qb-faint) tabular-nums">
-                  {@row_offset + index + 1}
-                </td>
-
-                <td class="truncate whitespace-nowrap font-medium tabular-nums">
-                  {row.ewb_no}
-                  <.portal_mode_badge
-                    :if={row.portal_mode != "live"}
-                    id={"ewb-mode-#{row.id}"}
-                    mode={row.portal_mode}
-                    compact
-                  />
-                </td>
-
-                <td class="truncate whitespace-nowrap text-base-content/60" title={row.document_no}>
-                  {row.document_no}
-                </td>
-
-                <td class="whitespace-nowrap text-base-content/60">{format_date(row.issued_on)}</td>
-
-                <td class="truncate whitespace-nowrap" title={row.to_party}>{row.to_party}</td>
-
-                <td
-                  class="truncate whitespace-nowrap text-base-content/60"
-                  title={"#{row.from_place} → #{row.to_place}"}
+              <tbody>
+                <tr
+                  :for={{row, index} <- Enum.with_index(@rows)}
+                  id={"ewb-#{row.ewb_no}"}
+                  class={table_row_class()}
                 >
-                  {place_name(row.from_place)} &rarr; {place_name(row.to_place)}
-                </td>
+                  <td class="whitespace-nowrap text-center text-(--qb-faint) tabular-nums">
+                    {@row_offset + index + 1}
+                  </td>
 
-                <td class="whitespace-nowrap font-medium tabular-nums">
-                  {rupees(row.value, decimals: 2, space: true)}
-                </td>
+                  <td class="truncate whitespace-nowrap font-medium tabular-nums">
+                    {row.ewb_no}
+                    <.portal_mode_badge
+                      :if={row.portal_mode != "live"}
+                      id={"ewb-mode-#{row.id}"}
+                      mode={row.portal_mode}
+                      compact
+                    />
+                  </td>
 
-                <td class="whitespace-nowrap"><.status_badge status={row.status} /></td>
+                  <td class="truncate whitespace-nowrap text-base-content/60" title={row.document_no}>
+                    {row.document_no}
+                  </td>
 
-                <td>
-                  <%!-- Open the official EWB-01 rendered by the controller. --%>
-                  <div class="flex gap-1">
-                    <.link
-                      href={~p"/e-way-bills/#{row.id}/print"}
-                      target="_blank"
-                      class={row_action_class()}
-                      aria-label={"View e-way bill #{row.ewb_no}"}
-                    >
-                      <.icon name="hero-eye" class="size-4" />
-                    </.link>
+                  <td class="whitespace-nowrap text-base-content/60">{format_date(row.issued_on)}</td>
 
-                    <.link
-                      href={~p"/e-way-bills/#{row.id}/print?print=1"}
-                      target="_blank"
-                      class={row_action_class()}
-                      aria-label={"Print e-way bill #{row.ewb_no}"}
-                    >
-                      <.icon name="hero-printer" class="size-4" />
-                    </.link>
+                  <td class="truncate whitespace-nowrap" title={row.to_party}>{row.to_party}</td>
 
-                    <.link
-                      href={~p"/e-way-bills/#{row.id}/print/download"}
-                      class={row_action_class()}
-                      aria-label={"Download e-way bill #{row.ewb_no} as PDF"}
-                    >
-                      <.icon name="hero-arrow-down-tray" class="size-4" />
-                    </.link>
+                  <td
+                    class="truncate whitespace-nowrap text-base-content/60"
+                    title={"#{row.from_place} → #{row.to_place}"}
+                  >
+                    {place_name(row.from_place)} &rarr; {place_name(row.to_place)}
+                  </td>
 
-                    <%!-- Rule 138(10): from 8 hours before to 8 hours after expiry. --%>
-                    <button
-                      :if={row.extendable}
-                      type="button"
-                      phx-click="open_action"
-                      phx-value-action="extend"
-                      phx-value-id={row.id}
-                      class={row_action_class()}
-                      aria-label={"Extend validity of e-way bill #{row.ewb_no}"}
-                    >
-                      <.icon name="hero-clock" class="size-4" />
-                    </button>
+                  <td class="whitespace-nowrap font-medium tabular-nums">
+                    {rupees(row.value, decimals: 2, space: true)}
+                  </td>
 
-                    <%!-- Not offered once cancelled or expired: the portal refuses both. --%>
-                    <button
-                      :if={row.status == "Active"}
-                      type="button"
-                      phx-click="open_action"
-                      phx-value-action="part_b"
-                      phx-value-id={row.id}
-                      class={row_action_class()}
-                      aria-label={"Update vehicle for e-way bill #{row.ewb_no}"}
-                    >
-                      <.icon name="hero-truck" class="size-4" />
-                    </button>
+                  <td class="whitespace-nowrap"><.status_badge status={row.status} /></td>
 
-                    <button
-                      :if={row.status == "Active" and row.cancellable}
-                      type="button"
-                      phx-click="open_action"
-                      phx-value-action="cancel"
-                      phx-value-id={row.id}
-                      class={[row_action_class(), "hover:text-error"]}
-                      aria-label={"Cancel e-way bill #{row.ewb_no}"}
-                    >
-                      <.icon name="hero-x-circle" class="size-4" />
-                    </button>
+                  <td>
+                    <%!-- Open the official EWB-01 rendered by the controller. --%>
+                    <div class="flex gap-1">
+                      <.link
+                        href={~p"/e-way-bills/#{row.id}/print"}
+                        target="_blank"
+                        class={row_action_class()}
+                        aria-label={"View e-way bill #{row.ewb_no}"}
+                      >
+                        <.icon name="hero-eye" class="size-4" />
+                      </.link>
 
-                    <button
-                      type="button"
-                      id={"ewb-delete-#{row.id}"}
-                      phx-click="delete"
-                      phx-value-id={row.id}
-                      data-confirm={delete_confirmation(row)}
-                      class={row_delete_class()}
-                      aria-label={"Move e-way bill #{row.ewb_no} to the Bin"}
-                      title="Move to Bin"
-                    >
-                      <.icon name="hero-trash" class="size-4" />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+                      <.link
+                        href={~p"/e-way-bills/#{row.id}/print?print=1"}
+                        target="_blank"
+                        class={row_action_class()}
+                        aria-label={"Print e-way bill #{row.ewb_no}"}
+                      >
+                        <.icon name="hero-printer" class="size-4" />
+                      </.link>
+
+                      <.link
+                        href={~p"/e-way-bills/#{row.id}/print/download"}
+                        class={row_action_class()}
+                        aria-label={"Download e-way bill #{row.ewb_no} as PDF"}
+                      >
+                        <.icon name="hero-arrow-down-tray" class="size-4" />
+                      </.link>
+
+                      <%!-- Rule 138(10): from 8 hours before to 8 hours after expiry. --%>
+                      <button
+                        :if={row.extendable}
+                        type="button"
+                        phx-click="open_action"
+                        phx-value-action="extend"
+                        phx-value-id={row.id}
+                        class={row_action_class()}
+                        aria-label={"Extend validity of e-way bill #{row.ewb_no}"}
+                      >
+                        <.icon name="hero-clock" class="size-4" />
+                      </button>
+
+                      <%!-- Not offered once cancelled or expired: the portal refuses both. --%>
+                      <button
+                        :if={row.status == "Active"}
+                        type="button"
+                        phx-click="open_action"
+                        phx-value-action="part_b"
+                        phx-value-id={row.id}
+                        class={row_action_class()}
+                        aria-label={"Update vehicle for e-way bill #{row.ewb_no}"}
+                      >
+                        <.icon name="hero-truck" class="size-4" />
+                      </button>
+
+                      <button
+                        :if={row.status == "Active" and row.cancellable}
+                        type="button"
+                        phx-click="open_action"
+                        phx-value-action="cancel"
+                        phx-value-id={row.id}
+                        class={[row_action_class(), "hover:text-error"]}
+                        aria-label={"Cancel e-way bill #{row.ewb_no}"}
+                      >
+                        <.icon name="hero-x-circle" class="size-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        id={"ewb-delete-#{row.id}"}
+                        phx-click="delete"
+                        phx-value-id={row.id}
+                        data-confirm={delete_confirmation(row)}
+                        class={row_delete_class()}
+                        aria-label={"Move e-way bill #{row.ewb_no} to the Bin"}
+                        title="Move to Bin"
+                      >
+                        <.icon name="hero-trash" class="size-4" />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
 
         <div

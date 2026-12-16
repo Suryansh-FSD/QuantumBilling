@@ -564,7 +564,8 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         //   * Enter picks the focused suggestion (they are buttons). In the
         //     search box it moves to the first result and never submits, so
         //     it cannot save the document.
-        //   * Escape closes the suggestions.
+        //   * Escape closes the suggestions, and only them: it stops there, so
+        //     the side panel's own Escape doesn't close the document as well.
         export default {
           mounted() {
             this.el.addEventListener("keydown", (event) => {
@@ -572,6 +573,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
 
               if (event.key === "Escape") {
                 event.preventDefault()
+                event.stopPropagation()
                 // To whatever owns the rows: the LiveView, or the form's LiveComponent.
                 this.pushEventTo(this.el, "close_hsn", {})
                 return

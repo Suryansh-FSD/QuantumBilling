@@ -74,8 +74,8 @@
   --color-base-200: oklch(17.5% 0.006 285.885);
   --color-base-300: oklch(30% 0.006 286.033);
   --color-base-content: oklch(96.7% 0.001 286.375);
-  --color-primary: #5b80f0; /* the blue accent, lifted for a dark page */
-  --color-primary-content: #ffffff;
+  --color-primary: #5b80f0; /* the blue accent, lifted for a dark page; 4.9:1 as text on base-100 */
+  --color-primary-content: #0b1020; /* deep navy: 5.2:1 on the primary (white was 3.6:1) */
   --color-secondary: oklch(44% 0.017 285.786);
   --color-secondary-content: oklch(98% 0 0);
   --color-accent: oklch(55% 0.014 285.938);
@@ -139,7 +139,7 @@
    the values these classes used before, so its look is unchanged for now. */
 :root,
 [data-theme="light"] {
-  --qb-faint: #999999; /* row numbers, header icons */
+  --qb-faint: #707070; /* row numbers, header icons; 4.6:1+ on every light surface (WCAG 1.4.3) */
   --qb-head-bg: #ffffff; /* header band */
   --qb-row-hover: #f7f7f7;
   --qb-field-focus: #6b7280; /* focus darkens the border, no glow; 4.8:1 on white (WCAG 1.4.11) */
