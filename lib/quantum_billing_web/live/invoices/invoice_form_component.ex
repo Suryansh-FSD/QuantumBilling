@@ -503,8 +503,10 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
       <.document_panel_header
         id="invoice"
         icon="hero-document-text"
-        title={@invoice.invoice_number}
-        placeholder="Untitled invoice"
+        number={@invoice.invoice_number}
+        name_field={@form[:client_name]}
+        form="invoice-form"
+        new?={is_nil(@invoice.id)}
         kind={if @vat?, do: "Invoice", else: "GST invoice"}
         state={@status}
         status={status(@status, @autosaves?, @from_quotation)}
@@ -761,11 +763,21 @@ defmodule QuantumBillingWeb.InvoiceFormComponent do
         // (the footer's, outside the form) skips it: the submit saves instead.
         export default {
           mounted() {
-            this.el.addEventListener("focusout", (e) => {
+            const leave = (e) => {
               const to = e.relatedTarget
               if (to && to.type === "submit" && to.form === this.el) return
               this.pushEventTo(this.el, "autosave", {})
-            })
+            }
+            this.el.addEventListener("focusout", leave)
+            // Fields outside the form that join it with form="..." (the client
+            // name in the panel heading) save on leaving too.
+            this.leaveOutside = (e) => {
+              if (e.target.form === this.el && !this.el.contains(e.target)) leave(e)
+            }
+            document.addEventListener("focusout", this.leaveOutside)
+          },
+          destroyed() {
+            document.removeEventListener("focusout", this.leaveOutside)
           }
         }
       </script>

@@ -46,7 +46,13 @@ defmodule QuantumBillingWeb.QuotationPanelLiveTest do
 
     assert_patch(view, ~p"/quotations/new")
     assert has_element?(view, "#quotation-panel #quotation-form")
-    assert has_element?(view, "#quotation-panel-title", "Untitled quotation")
+
+    assert has_element?(
+             view,
+             ~s(#quotation-panel-name[form="quotation-form"][placeholder="Client name"])
+           )
+
+    refute has_element?(view, ~s(#quotation-form input[name="quotation[client_name]"]))
     assert has_element?(view, ~s(#quotation-save-status[data-status="draft"]))
   end
 
@@ -86,7 +92,7 @@ defmodule QuantumBillingWeb.QuotationPanelLiveTest do
     assert [quotation] = rows()
     assert quotation.status == "Draft"
     assert_patch(view, ~p"/quotations/#{quotation.id}/edit")
-    assert has_element?(view, "#quotation-panel-title", quotation.number)
+    assert has_element?(view, "#quotation-panel-number", quotation.number)
     assert has_element?(view, ~s(#quotation-save-status[data-status="saved"]))
     assert has_element?(view, "#quotation-#{quotation.id}")
 
@@ -176,7 +182,7 @@ defmodule QuantumBillingWeb.QuotationPanelLiveTest do
     view |> element("#edit-quotation-#{draft.id}") |> render_click()
 
     assert_patch(view, ~p"/quotations/#{draft.id}/edit")
-    assert has_element?(view, "#quotation-panel-title", draft.number)
+    assert has_element?(view, "#quotation-panel-number", draft.number)
   end
 
   test "a quotation that does not exist goes back to the list", %{conn: conn} do

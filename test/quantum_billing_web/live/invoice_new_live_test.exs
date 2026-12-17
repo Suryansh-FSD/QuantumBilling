@@ -62,6 +62,8 @@ defmodule QuantumBillingWeb.InvoiceNewLiveTest do
 
   # An input in the client block, optionally with the value it must hold. By
   # name, so the assertion is about one field rather than the whole page.
+  # The client name is typed in the panel heading, outside the form element.
+  defp client_field("client_name"), do: ~s(#invoice-panel-name[name="invoice[client_name]"])
   defp client_field(field), do: ~s(#invoice-form [name="invoice[#{field}]"])
   defp client_field(field, value), do: client_field(field) <> ~s([value="#{value}"])
 

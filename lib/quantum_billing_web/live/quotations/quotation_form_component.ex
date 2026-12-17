@@ -349,8 +349,10 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
       <.document_panel_header
         id="quotation"
         icon="hero-clipboard-document-list"
-        title={@quotation.number}
-        placeholder="Untitled quotation"
+        number={@quotation.number}
+        name_field={@form[:client_name]}
+        form="quotation-form"
+        new?={is_nil(@quotation.id)}
         kind="Quotation"
         state={@status}
         status={status(@status, @autosaves?)}
@@ -535,11 +537,21 @@ defmodule QuantumBillingWeb.QuotationFormComponent do
         // outside the form) skips it: the submit saves instead.
         export default {
           mounted() {
-            this.el.addEventListener("focusout", (e) => {
+            const leave = (e) => {
               const to = e.relatedTarget
               if (to && to.type === "submit" && to.form === this.el) return
               this.pushEventTo(this.el, "autosave", {})
-            })
+            }
+            this.el.addEventListener("focusout", leave)
+            // Fields outside the form that join it with form="..." (the client
+            // name in the panel heading) save on leaving too.
+            this.leaveOutside = (e) => {
+              if (e.target.form === this.el && !this.el.contains(e.target)) leave(e)
+            }
+            document.addEventListener("focusout", this.leaveOutside)
+          },
+          destroyed() {
+            document.removeEventListener("focusout", this.leaveOutside)
           }
         }
       </script>

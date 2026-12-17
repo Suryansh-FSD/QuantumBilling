@@ -29,18 +29,26 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
 
   attr :id, :string,
     required: true,
-    doc: "prefixes the ids: `invoice` gives `invoice-panel-title`"
+    doc: "prefixes the ids: `invoice` gives `invoice-panel-name`"
 
   attr :icon, :string, required: true
-  attr :title, :string, default: nil, doc: "the document number, once it has one"
-  attr :placeholder, :string, required: true
+  attr :number, :string, default: nil, doc: "the document number, once it has one"
+  attr :name_field, Phoenix.HTML.FormField, required: true, doc: "the client name field"
+  attr :form, :string, required: true, doc: "the DOM id of the form the name belongs to"
+  attr :new?, :boolean, default: false, doc: "focuses the name, for a document not saved yet"
   attr :kind, :string, required: true
   attr :state, :atom, required: true, doc: "the save state, as `data-status` for tests"
   attr :status, :any, required: true, doc: "`{tone, text}`, tone `:ok`, `:muted` or `:error`"
   attr :open_path, :string, default: nil
   attr :open_label, :string, required: true
 
-  @doc "The top of a document's side panel: its number, kind and save state, then the tabs."
+  @doc """
+  The top of a document's side panel: the client's name, typed in the heading
+  as in the client panel, then the kind, number and save state, then the tabs.
+
+  The heading is outside the form, so its input joins the form through the
+  `form` attribute; the form's `.SaveOnLeave` hook saves when it loses focus.
+  """
   def document_panel_header(assigns) do
     ~H"""
     <div class="flex items-start gap-2.5 px-4 pt-4 pb-3">
@@ -48,14 +56,24 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         <.icon name={@icon} class="size-4" />
       </span>
       <div class="min-w-0 flex-1">
-        <h2
-          id={"#{@id}-panel-title"}
-          class={["truncate text-base font-semibold leading-7", !@title && "text-base-content/40"]}
-        >
-          {@title || @placeholder}
-        </h2>
+        <div class="-ml-1.5 [&_.fieldset]:mb-0 [&_.fieldset]:gap-0.5 [&_.fieldset]:py-0">
+          <.input
+            field={@name_field}
+            id={"#{@id}-panel-name"}
+            form={@form}
+            placeholder="Client name"
+            aria-label="Client name"
+            autocomplete="off"
+            required
+            phx-mounted={@new? && Phoenix.LiveView.JS.focus()}
+            class="h-7 w-full truncate rounded-field border border-transparent bg-transparent px-1.5 text-base font-semibold leading-7 text-base-content transition-colors placeholder:text-base-content/40 hover:bg-base-200 focus:border-primary focus:bg-base-100 focus:outline-none"
+            error_class="border-error focus:border-error"
+          />
+        </div>
         <p class="flex items-center gap-1.5 text-xs text-base-content/50">
           <span>{@kind}</span>
+          <span :if={@number} aria-hidden="true">·</span>
+          <span :if={@number} id={"#{@id}-panel-number"}>{@number}</span>
           <span aria-hidden="true">·</span>
           <span
             id={"#{@id}-save-status"}
@@ -211,7 +229,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
         </select>
 
         <p :if={@clients == [] and @client_search == ""} class="text-2xs text-base-content/45">
-          No clients yet — add one first, or type the details in below.
+          No clients yet — add one first, or type the name at the top and the details below.
         </p>
 
         <p :if={@clients == [] and @client_search != ""} class="text-2xs text-base-content/45">
@@ -224,7 +242,7 @@ defmodule QuantumBillingWeb.DocumentFormComponents do
       </div>
     </div>
 
-    <.field field={@form[:client_name]} label="Client Name" layout="row" required />
+    <%!-- The client's name is typed in the panel heading (document_panel_header/1). --%>
     <.field
       :if={!@vat?}
       field={@form[:client_gstin]}

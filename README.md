@@ -296,6 +296,18 @@ Join the QuantumBilling community in the QuantumBilling post in **#find-a-projec
 
 Feel free to ask questions, report bugs, share ideas or request features. We'd love to hear from you!
 
+QuantumBilling is live on Peerlist Launchpad. Have a look, and upvote it if you find it useful.
+
+<p align="center">
+  <a href="https://peerlist.io/phravin/project/quantumbilling" target="_blank" rel="noreferrer">
+    <img
+      src="docs/assets/peerlist-launchpad.png"
+      alt="QuantumBilling, open-source GST billing for Indian businesses, live on Peerlist Launchpad"
+      width="600"
+    />
+  </a>
+</p>
+
 ## Security
 
 If you discover a security vulnerability in QuantumBilling, please report it responsibly instead of opening a public issue. Report it privately through GitHub: on the repository's **Security** tab, choose **Report a vulnerability**. See [Reporting a vulnerability](CONTRIBUTING.md#reporting-a-vulnerability) for what to include.

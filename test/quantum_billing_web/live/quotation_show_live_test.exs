@@ -187,7 +187,7 @@ defmodule QuantumBillingWeb.QuotationShowLiveTest do
 
       assert has_element?(
                view,
-               ~s(#invoice-form [name="invoice[client_name]"][value="Bluewave Retail"])
+               ~s(#invoice-panel-name[name="invoice[client_name]"][value="Bluewave Retail"])
              )
 
       assert has_element?(

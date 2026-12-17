@@ -72,8 +72,34 @@ defmodule QuantumBillingWeb.InvoicePanelLiveTest do
 
     assert_patch(view, ~p"/invoices/new")
     assert has_element?(view, "#invoice-panel #invoice-form")
-    assert has_element?(view, "#invoice-panel-title", "Untitled invoice")
+    assert has_element?(view, ~s(#invoice-panel-name[placeholder="Client name"]))
+    refute has_element?(view, "#invoice-panel-number")
     assert has_element?(view, ~s(#invoice-save-status[data-status="draft"]))
+  end
+
+  test "the client name is typed in the panel heading", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/invoices/new")
+
+    # Outside the form element, joined to it by the form attribute, and the
+    # only client name input: the Client section has none of its own.
+    assert has_element?(
+             view,
+             ~s(#invoice-panel-name[form="invoice-form"][name="invoice[client_name]"])
+           )
+
+    refute has_element?(view, ~s(#invoice-form input[name="invoice[client_name]"]))
+
+    view
+    |> form("#invoice-form", invoice: %{client_name: "Kaveri Traders"})
+    |> render_change()
+
+    assert has_element?(view, ~s(#invoice-panel-name[value="Kaveri Traders"]))
+
+    change(view, valid_params(%{"client_name" => "Kaveri Traders"}))
+    leave_field(view)
+
+    assert [%{client: "Kaveri Traders"} = invoice] = Invoices.list_invoices()
+    assert has_element?(view, "#invoice-panel-number", invoice.number)
   end
 
   test "opening and closing the panel creates nothing and uses no number", %{conn: conn} do
@@ -101,7 +127,7 @@ defmodule QuantumBillingWeb.InvoicePanelLiveTest do
     assert [invoice] = Invoices.list_invoices()
     assert invoice.status == "Draft"
     assert_patch(view, ~p"/invoices/#{invoice.id}/edit")
-    assert has_element?(view, "#invoice-panel-title", invoice.number)
+    assert has_element?(view, "#invoice-panel-number", invoice.number)
     assert has_element?(view, ~s(#invoice-save-status[data-status="saved"]))
     assert has_element?(view, "#invoice-#{invoice.id}")
 
