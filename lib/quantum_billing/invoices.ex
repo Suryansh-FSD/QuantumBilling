@@ -1189,6 +1189,11 @@ defmodule QuantumBilling.Invoices do
 
   def purge_invoice(%Invoice{} = invoice, opts) do
     invoice
+    |> Ecto.Changeset.change()
+    |> Ecto.Changeset.foreign_key_constraint(:id,
+      name: :bank_transactions_matched_invoice_id_fkey,
+      message: "is matched to a reconciled bank transaction"
+    )
     |> Repo.delete()
     |> announce(:purge_invoice, opts)
   end

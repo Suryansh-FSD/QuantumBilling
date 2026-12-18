@@ -1088,4 +1088,130 @@ defmodule QuantumBilling.BackupTest do
       assert {:ok, %{clients: 1}} = Backup.restore_confirmed_json(json, digest)
     end
   end
+
+  describe "bank statements and transactions" do
+    test "export and restore round-trip preserves statements, transactions, invoice links, and sequences" do
+      owner = QuantumBilling.AccountsFixtures.owner_fixture()
+      business = QuantumBilling.Businesses.default!()
+
+      scope =
+        owner
+        |> QuantumBilling.Accounts.Scope.for_user()
+        |> QuantumBilling.Accounts.Scope.put_membership(
+          QuantumBilling.Businesses.get_membership(owner, business.id)
+        )
+
+      invoice = invoice_fixture(client_fixture())
+
+      {:ok, statement} =
+        QuantumBilling.Banking.create_statement(
+          scope,
+          %{
+            filename: "hdfc-march.csv",
+            account_label: "HDFC Operating",
+            account_last4: "4321",
+            bank_name: "HDFC Bank",
+            currency: "INR"
+          },
+          %{
+            file_fingerprint:
+              QuantumBilling.Banking.BankStatement.file_fingerprint("backup-stmt"),
+            status: "partially_reconciled",
+            total_rows: 2,
+            imported_rows: 2,
+            duplicate_rows: 0
+          }
+        )
+
+      {:ok, matched_tx} =
+        QuantumBilling.Banking.create_transaction(
+          scope,
+          statement,
+          %{
+            transaction_date: ~D[2026-03-05],
+            description: "NEFT Acme Corp",
+            reference: "UTR998877",
+            amount: invoice.grand_total,
+            direction: "credit",
+            currency: "INR"
+          },
+          %{
+            status: "matched",
+            matched_invoice_id: invoice.id,
+            confirmed_by_id: owner.id,
+            confirmed_at: DateTime.utc_now(:second)
+          }
+        )
+
+      {:ok, unmatched_tx} =
+        QuantumBilling.Banking.create_transaction(
+          scope,
+          statement,
+          %{
+            transaction_date: ~D[2026-03-06],
+            description: "Bank Charges",
+            amount: 500,
+            direction: "debit",
+            currency: "INR"
+          }
+        )
+
+      json = Backup.export_json()
+      data = Jason.decode!(json)
+
+      assert [%{"filename" => "hdfc-march.csv"}] = data["bank_statements"]
+      assert length(data["bank_transactions"]) == 2
+      refute Enum.any?(data["bank_statements"], &Map.has_key?(&1, "imported_by_id"))
+      refute Enum.any?(data["bank_transactions"], &Map.has_key?(&1, "confirmed_by_id"))
+
+      assert {:ok, %{bank_statements: 1, bank_transactions: 2}} = Backup.restore_json(json)
+
+      restored_stmt = QuantumBilling.Banking.get_statement(scope, statement.id)
+      assert {:ok, restored_stmt} = restored_stmt
+      assert restored_stmt.filename == "hdfc-march.csv"
+      assert restored_stmt.status == "partially_reconciled"
+      assert restored_stmt.account_key == "hdfc bank:4321"
+
+      assert {:ok, restored_matched} =
+               QuantumBilling.Banking.get_transaction(scope, matched_tx.id)
+
+      assert restored_matched.status == "matched"
+      assert restored_matched.matched_invoice_id == invoice.id
+      assert restored_matched.confirmed_by_id == nil
+      assert restored_matched.confirmed_at == matched_tx.confirmed_at
+
+      assert {:ok, restored_unmatched} =
+               QuantumBilling.Banking.get_transaction(scope, unmatched_tx.id)
+
+      assert restored_unmatched.status == "unmatched"
+      assert restored_unmatched.direction == "debit"
+
+      # Sequences moved past restored IDs.
+      {:ok, fresh_stmt} =
+        QuantumBilling.Banking.create_statement(
+          scope,
+          %{filename: "after-restore.csv", currency: "INR"},
+          %{
+            file_fingerprint:
+              QuantumBilling.Banking.BankStatement.file_fingerprint("after-restore")
+          }
+        )
+
+      assert fresh_stmt.id > statement.id
+    end
+
+    test "restores legacy 3.4 backup payloads that omit bank_statements and bank_transactions" do
+      client_fixture()
+
+      legacy_json =
+        Backup.export_json()
+        |> Jason.decode!()
+        |> Map.put("version", "3.4")
+        |> Map.drop(["bank_statements", "bank_transactions"])
+        |> Jason.encode!()
+
+      assert {:ok, %{bank_statements: 0, bank_transactions: 0}} =
+               Backup.restore_json(legacy_json)
+    end
+  end
 end

@@ -63,6 +63,13 @@ defmodule QuantumBilling.Audit.Catalog do
     {"payment_link_cancelled", "Cancelled payment link", "Payments", "hero-link-slash", :danger},
     {"payment_received", "Payment received", "Payments", "hero-banknotes", :create},
     {"payment_rejected", "Payment rejected", "Payments", "hero-exclamation-triangle", :danger},
+    {"bank_statement_imported", "Imported bank statement", "Payments", "hero-arrow-up-tray",
+     :create},
+    {"bank_transaction_matched", "Matched bank transaction", "Payments", "hero-check-circle",
+     :create},
+    {"bank_transaction_ignored", "Ignored bank transaction", "Payments", "hero-eye-slash", :info},
+    {"bank_transaction_unmatched", "Unmatched bank transaction", "Payments",
+     "hero-arrow-uturn-left", :update},
     # Recurring
     {"recurring_profile_created", "Created recurring profile", "Recurring", "hero-arrow-path",
      :create},
@@ -200,6 +207,10 @@ defmodule QuantumBilling.Audit.Catalog do
 
   def record_path("EWayBill", _id, _details), do: "/e-way-bills"
   def record_path("RecurringProfile", _id, _details), do: "/recurring"
+
+  def record_path(type, _id, _details) when type in ["BankStatement", "BankTransaction"],
+    do: "/invoices"
+
   def record_path("Settings", id, _details) when is_binary(id), do: "/settings/#{id}"
   def record_path("TaxRate", _id, _details), do: "/settings/tax"
   def record_path("FieldDefinition", _id, _details), do: "/settings/data-model"
